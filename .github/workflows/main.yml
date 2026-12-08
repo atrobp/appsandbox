@@ -1,30 +1,77 @@
 
-name: App Sandbox Release Build
+name: App Sandbox Windows Build
 
 on:
-  workflow_dispatch:
   push:
     branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
+    name: Build App Sandbox
     runs-on: windows-2022
 
     steps:
+      # 1. Download repository
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      # 2. Setup Visual Studio MSBuild
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
-      - name: Run official release script
+      # 3. Fix PowerShell module path
+      - name: Fix PowerShell Security Module
         shell: pwsh
         run: |
-          ./tools/sign/make-release.ps1
+          $winModules = "$env:WINDIR\System32\WindowsPowerShell\v1.0\Modules"
+          $env:PSModulePath = "$winModules;$env:PSModulePath"
 
-      - name: Upload release ZIP
+          Import-Module Microsoft.PowerShell.Security -ErrorAction Stop
+
+          Get-Command Get-AuthenticodeSignature
+
+          "PSModulePath=$env:PSModulePath" >> $env:GITHUB_ENV
+
+      # 4. Run official release script
+      - name: Build App Sandbox Release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+
+          ./tools/sign/make-release.ps1 *>&1 |
+            Tee-Object release-build.log
+
+          if ($LASTEXITCODE -ne 0) {
+            throw "App Sandbox release build failed."
+          }
+
+      # 5. Upload main executable
+      - name: Upload AppSandbox EXE
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: AppSandbox-Windows-Release
-          path: bin/Release/*win-x64.zip
+          name: AppSandbox-EXE
+          path: bin/Release/AppSandbox.exe
           if-no-files-found: warn
+
+      # 6. Upload complete build directory
+      - name: Upload Complete App Sandbox Build
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AppSandbox-Windows-Full
+          path: bin/Release/
+          if-no-files-found: warn
+
+      # 7. Upload release build log
+      - name: Upload Build Logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AppSandbox-Build-Logs
+          path: release-build.log
+          if-no-files-found: ignore
