@@ -1,4 +1,3 @@
-
 name: App Sandbox Windows Build
 
 on:
@@ -25,18 +24,14 @@ jobs:
         shell: powershell
         run: |
           Get-Command Get-AuthenticodeSignature
-
       - name: Build App Sandbox Release
         shell: powershell
         run: |
           $ErrorActionPreference = "Stop"
-
           & .\tools\sign\make-release.ps1
-
           if ($LASTEXITCODE -ne 0) {
             throw "App Sandbox release build failed."
           }
-
       - name: Upload Main EXE
         if: always()
         uses: actions/upload-artifact@v4
