@@ -1,5 +1,5 @@
 
-name: Build App Sandbox
+name: App Sandbox Release Build
 
 on:
   workflow_dispatch:
@@ -17,25 +17,14 @@ jobs:
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
-      - name: Check Windows SDK and WDK
+      - name: Run official release script
         shell: pwsh
         run: |
-          $root = "${env:ProgramFiles(x86)}\Windows Kits\10\Include"
-          Write-Host "Checking Windows Kits..."
-          Get-ChildItem $root -ErrorAction SilentlyContinue
-          Write-Host "Checking driver headers..."
-          Get-ChildItem $root -Recurse -Include ntddk.h,portcls.h,IddCx.h -ErrorAction SilentlyContinue |
-            Select-Object -ExpandProperty FullName
+          ./tools/sign/make-release.ps1
 
-      - name: Build App Sandbox
-        run: |
-          msbuild AppSandbox.sln /m /p:Configuration=Release /p:Platform=x64
-
-      - name: Upload build
+      - name: Upload release ZIP
         uses: actions/upload-artifact@v4
         with:
-          name: AppSandbox-Windows
-          path: |
-            bin/Release/**
-            release/**
+          name: AppSandbox-Windows-Release
+          path: bin/Release/*win-x64.zip
           if-no-files-found: warn
