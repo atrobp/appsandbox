@@ -8,23 +8,34 @@ on:
 
 jobs:
   build:
-    runs-on: windows-latest
+    runs-on: windows-2022
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup MSBuild
-        uses: microsoft/setup-msbuild@v3
+        uses: microsoft/setup-msbuild@v2
 
-      - name: Build application
-        run: msbuild AppSandbox.sln /m /p:Configuration=Release /p:Platform=x64
+      - name: Check Windows SDK and WDK
+        shell: pwsh
+        run: |
+          $root = "${env:ProgramFiles(x86)}\Windows Kits\10\Include"
+          Write-Host "Checking Windows Kits..."
+          Get-ChildItem $root -ErrorAction SilentlyContinue
+          Write-Host "Checking driver headers..."
+          Get-ChildItem $root -Recurse -Include ntddk.h,portcls.h,IddCx.h -ErrorAction SilentlyContinue |
+            Select-Object -ExpandProperty FullName
 
-      - name: Upload build files
+      - name: Build App Sandbox
+        run: |
+          msbuild AppSandbox.sln /m /p:Configuration=Release /p:Platform=x64
+
+      - name: Upload build
         uses: actions/upload-artifact@v4
         with:
           name: AppSandbox-Windows
           path: |
-            **/x64/Release/**/*.exe
-            **/x64/Release/**/*.dll
+            bin/Release/**
+            release/**
           if-no-files-found: warn
