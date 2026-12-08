@@ -1,0 +1,28 @@
+
+name: Build App Sandbox
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build application
+        run: |
+          msbuild AppSandbox.sln /m /p:Configuration=Release /p:Platform=x64
+
+      - name: Upload build files
+        uses: actions/upload-artifact@v4
+        with:
+          name: AppSandbox-Windows
+          path: |
+            **/x64/Release/**/*.exe
+            **/x64/Release/**/*.dll
+          if-no-files-found: warn
