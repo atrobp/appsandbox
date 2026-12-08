@@ -15,42 +15,30 @@ jobs:
     runs-on: windows-2022
 
     steps:
-      # 1. Download repository
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Setup Visual Studio MSBuild
       - name: Setup MSBuild
         uses: microsoft/setup-msbuild@v2
 
-      # 3. Fix PowerShell module path
-      - name: Fix PowerShell Security Module
-        shell: pwsh
+      - name: Check PowerShell Security
+        shell: powershell
         run: |
-          $winModules = "$env:WINDIR\System32\WindowsPowerShell\v1.0\Modules"
-          $env:PSModulePath = "$winModules;$env:PSModulePath"
-
-          Import-Module Microsoft.PowerShell.Security -ErrorAction Stop
-
           Get-Command Get-AuthenticodeSignature
+          Get-AuthenticodeSignature -List
 
-          "PSModulePath=$env:PSModulePath" >> $env:GITHUB_ENV
-
-      # 4. Run official release script
       - name: Build App Sandbox Release
-        shell: pwsh
+        shell: powershell
         run: |
           $ErrorActionPreference = "Stop"
 
-          ./tools/sign/make-release.ps1 *>&1 |
-            Tee-Object release-build.log
+          & .\tools\sign\make-release.ps1
 
           if ($LASTEXITCODE -ne 0) {
             throw "App Sandbox release build failed."
           }
 
-      # 5. Upload main executable
-      - name: Upload AppSandbox EXE
+      - name: Upload Main EXE
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -58,8 +46,7 @@ jobs:
           path: bin/Release/AppSandbox.exe
           if-no-files-found: warn
 
-      # 6. Upload complete build directory
-      - name: Upload Complete App Sandbox Build
+      - name: Upload Complete Build
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -67,11 +54,11 @@ jobs:
           path: bin/Release/
           if-no-files-found: warn
 
-      # 7. Upload release build log
       - name: Upload Build Logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: AppSandbox-Build-Logs
-          path: release-build.log
+          path: |
+            release-build.log
           if-no-files-found: ignore
