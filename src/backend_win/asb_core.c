@@ -605,6 +605,29 @@ static void load_vm_state_json(VmInstance *vm)
     if (vm->legacy_disk_resize_supported) vm_save_state_json(vm);
 }
 
+/* ---- Test-signed guest drivers ----
+   Official releases ship the guest drivers Microsoft-signed and leave out their
+   test certificates (make-release.ps1 excludes *.cer). A build made without the
+   signing token (a dev or CI build) keeps the WDK test-signed drivers plus their
+   .cer files. The kernel-mode audio driver (AppSandboxVAD.sys) only loads in a
+   test-signed guest when Secure Boot is off and testsigning is on, i.e. Test Mode.
+   So the .cer beside the driver means: Windows guests need Test Mode for sound. */
+static BOOL guest_drivers_test_signed(void)
+{
+    wchar_t exe_dir[MAX_PATH], path[MAX_PATH], *slash;
+    static const wchar_t *dirs[] = { L"%s\\resources\\drivers\\AppSandboxVAD.cer",
+                                     L"%s\\drivers\\AppSandboxVAD.cer" };
+    int i;
+    GetModuleFileNameW(g_dll_module, exe_dir, MAX_PATH);
+    slash = wcsrchr(exe_dir, L'\\');
+    if (slash) *slash = L'\0';
+    for (i = 0; i < 2; i++) {
+        swprintf_s(path, MAX_PATH, dirs[i], exe_dir);
+        if (GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES) return TRUE;
+    }
+    return FALSE;
+}
+
 /* ---- Config file path ---- */
 
 static void get_config_path(wchar_t *out, size_t out_len)
@@ -3580,6 +3603,14 @@ ASB_API HRESULT asb_vm_create_with_id(const AsbVmConfig *config, AsbVmId *create
        reject them, and we don't ship a MOK enrollment flow. */
     if (_wcsicmp(cfg.os_type, L"Linux") == 0) {
         cfg.test_mode = TRUE;
+    }
+
+    /* Windows guest + test-signed drivers (dev/CI build): without Test Mode the
+       audio driver is blocked by Secure Boot and the VM has no sound. */
+    if (_wcsicmp(cfg.os_type, L"Windows") == 0 && !cfg.test_mode && guest_drivers_test_signed()) {
+        cfg.test_mode = TRUE;
+        asb_log(L"Test-signed guest drivers detected (unsigned build): enabling Test Mode "
+                L"for \"%s\" so its audio driver can load.", cfg.name);
     }
 
     if (is_template_create && from_template) {
