@@ -50,9 +50,6 @@ On a Windows host it adds:
   See [Data folder](#data-folder-windows-host).
 - **Setups.** Keep several data folders, each with its own VM list, and switch between them
   from the **Setup** button. Each setup shows which VMs it holds.
-- **Sound without Test Mode.** Builds ship Microsoft-signed guest drivers, so audio works
-  with Secure Boot on and no "Test Mode" watermark. See
-  [Guest drivers and sound](#guest-drivers-and-sound-windows-host).
 - **Builds and releases from GitHub Actions.** See
   [Building and releasing](#building-and-releasing-this-fork).
 
