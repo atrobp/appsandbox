@@ -729,6 +729,8 @@ have_card:
     return ctx.fd;
 }
 
+#define GPU_SCANOUT_WAIT_MS 5000
+
 struct display_config {
     int supported;
     struct drm_asb_display_config current, fallback, previous;
@@ -872,6 +874,18 @@ static void capture_loop(int client_fd, int drm_fd, struct display_gpu **gpu,
             char byte;
             ssize_t count = recv(client_fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
             if (count >= 0 || (errno != EAGAIN && errno != EINTR)) break;
+        }
+        /* Desktops that draw on the CPU (Xorg without GPU scanout, e.g.
+         * Cinnamon, MATE, Xfce) never activate GPU scanout, and waiting for
+         * it would leave the host window black. After a few seconds, answer
+         * the host's query the way a VM without a GPU does: plain frames. */
+        if (!queried && *gpu && query_bytes == sizeof(query) &&
+            display_time_ms() - connected >= GPU_SCANOUT_WAIT_MS) {
+            agent_log("GPU scanout not active after %d ms (the desktop draws on the CPU); "
+                      "using socket frames", GPU_SCANOUT_WAIT_MS);
+            display_gpu_destroy(*gpu);
+            *gpu = NULL;
+            display_config_fallback(drm_fd, config);
         }
         if (query_bytes == sizeof(query)) {
             if (query.magic != DISPLAY_GPU_MAGIC || query.version != DISPLAY_GPU_VERSION) break;

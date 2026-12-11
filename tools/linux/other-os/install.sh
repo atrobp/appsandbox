@@ -121,14 +121,16 @@ for d in agent-src dxgkrnl-src asb_drm-src wsl-deps systemd; do
 done
 chmod -R u+w "$DEST"
 
-# Agent fix for desktops other than GNOME: find X11 sessions (LightDM,
-# SDDM, GDM on Xorg) so the shared clipboard and the "screen ready" signal
-# work there too.
-if [ -f "$DISC/agent-x11-session.patch" ]; then
-    if (cd "$DEST/agent-src" && patch -p1 -N -s < "$DISC/agent-x11-session.patch"); then
-        echo "  Applied agent-x11-session.patch"
+# Agent fixes for desktops other than GNOME: the agent finds X11 sessions
+# (LightDM, SDDM, GDM on Xorg) so the shared clipboard and the "screen
+# ready" signal work there too, and the display service falls back to plain
+# frames when the desktop does not draw through the GPU (otherwise the
+# App Sandbox window stays black with a GPU attached).
+if [ -f "$DISC/agent-other-os.patch" ]; then
+    if (cd "$DEST/agent-src" && patch -p1 -N -s < "$DISC/agent-other-os.patch"); then
+        echo "  Applied agent-other-os.patch"
     else
-        warn "Could not apply agent-x11-session.patch; the App Sandbox window may only open on GNOME."
+        warn "Could not apply agent-other-os.patch; the App Sandbox window may only open on GNOME."
     fi
 fi
 # asb_drm fix for kernels up to 6.14 (Linux Mint 22, Ubuntu 24.04 HWE).
