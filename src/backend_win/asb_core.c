@@ -39,6 +39,8 @@
 #include <stdarg.h>
 #include <virtdisk.h>
 #include "data_dir.h"   /* App Sandbox data folder */
+
+static BOOL is_other_os(const wchar_t *os_type);
 #pragma comment(lib, "virtdisk.lib")
 
 /* ---- DLL module handle (for locating iso-patch.exe, resources, etc.) ---- */
@@ -185,7 +187,7 @@ static void prepare_gpu_driver_shares(VmConfig *config, BOOL for_boot)
     }
 #endif
     gpu_get_driver_shares(gpus, &config->gpu_shares);
-    if (_wcsicmp(config->os_type, L"Linux") == 0)
+    if (_wcsicmp(config->os_type, L"Linux") == 0 || is_other_os(config->os_type))
         gpu_append_lxsslib_share(&config->gpu_shares);
     else if (windows) {
         gpu_append_amd_gl_vk_driver_shares(gpus, &config->gpu_shares);
@@ -618,6 +620,10 @@ static BOOL is_other_os(const wchar_t *os_type)
 {
     return os_type && _wcsicmp(os_type, L"Other") == 0;
 }
+
+/* Other OS: attach the App Sandbox Tools disc if it is built, else build it
+   in the background (attached to running Other OS VMs when ready). */
+static void guest_tools_prepare(VmConfig *config);
 
 static BOOL guest_drivers_test_signed(void)
 {
@@ -1477,6 +1483,7 @@ static DWORD WINAPI start_vm_thread(LPVOID param)
     vm->endpoint_id = args->endpoint_id;
 
     prepare_gpu_driver_shares(&args->config, TRUE);
+    guest_tools_prepare(&args->config);
 
     asb_log(L"Re-creating HCS compute system for \"%s\"...", vm->name);
     hr = (endpoint_guid_str[0] != L'\0')
@@ -2654,6 +2661,150 @@ static int spawn_iso_patch_prefetch(const wchar_t *args)
     return ec == 0 ? 0 : -1;
 }
 
+/* ---- Other OS: App Sandbox Tools disc ----
+ *
+ * One ISO shared by every Other OS VM, cached in the data folder:
+ *   <data>\guest-tools\appsandbox-linux-tools-<client tag>-r<rev>.iso
+ * It holds the pinned Linux agent / dxgkrnl sources (iso-patch
+ * --prefetch-repo), Microsoft's D3D12 user-mode libraries (--prefetch-wsl-deps)
+ * and install.sh from resources\other-os, which the user runs in the guest
+ * after installing the OS. Built on first use in the background. */
+#define ASB_OTHER_TOOLS_REV L"1"
+static volatile LONG g_guest_tools_building = 0;
+
+static void guest_tools_iso_path(wchar_t *out, size_t len)
+{
+    wchar_t dir[MAX_PATH];
+    asb_data_path(dir, MAX_PATH, L"guest-tools");
+    swprintf_s(out, len, L"%s\\appsandbox-linux-tools-%s-r%s.iso",
+               dir, ASB_LINUX_CLIENT_TAG, ASB_OTHER_TOOLS_REV);
+}
+
+static BOOL copy_dir_files(const wchar_t *src_dir, const wchar_t *dst_dir)
+{
+    WIN32_FIND_DATAW fd;
+    wchar_t pattern[MAX_PATH], src[MAX_PATH], dst[MAX_PATH];
+    HANDLE h;
+    BOOL any = FALSE;
+    swprintf_s(pattern, MAX_PATH, L"%s\\*", src_dir);
+    h = FindFirstFileW(pattern, &fd);
+    if (h == INVALID_HANDLE_VALUE) return FALSE;
+    do {
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+        swprintf_s(src, MAX_PATH, L"%s\\%s", src_dir, fd.cFileName);
+        swprintf_s(dst, MAX_PATH, L"%s\\%s", dst_dir, fd.cFileName);
+        if (CopyFileW(src, dst, FALSE)) any = TRUE;
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return any;
+}
+
+static DWORD WINAPI guest_tools_build_thread(LPVOID param)
+{
+    wchar_t iso[MAX_PATH], dir[MAX_PATH], staging[MAX_PATH], tmp_iso[MAX_PATH];
+    wchar_t exe_dir[MAX_PATH], res[MAX_PATH], wsl_out[MAX_PATH], args_buf[2048];
+    wchar_t *slash;
+    UINT64 ids[ASB_MAX_VMS];
+    int i, n_ids = 0;
+    HRESULT hr;
+    (void)param;
+
+    guest_tools_iso_path(iso, MAX_PATH);
+    if (GetFileAttributesW(iso) != INVALID_FILE_ATTRIBUTES) goto attach;
+
+    asb_data_dir_ensure();
+    asb_data_path(dir, MAX_PATH, L"guest-tools");
+    CreateDirectoryW(dir, NULL);
+    swprintf_s(staging, MAX_PATH, L"%s\\staging-%lu", dir, GetCurrentProcessId());
+    remove_dir_recursive(staging);
+    if (!CreateDirectoryW(staging, NULL)) {
+        asb_log(L"Tools disc: cannot create %s (%lu).", staging, GetLastError());
+        goto done;
+    }
+
+    asb_log(L"Tools disc: downloading the Linux guest sources (for GPU support in Other OS VMs)...");
+    swprintf_s(args_buf, 2048,
+        L"--prefetch-repo --tag \"" ASB_LINUX_CLIENT_TAG
+        L"\" --mesa-tag \"" ASB_LINUX_MESA_TAG
+        L"\" --dxgkrnl-tag \"" ASB_LINUX_DXGKRNL_TAG L"\" --out-dir \"%s\"",
+        staging);
+    if (spawn_iso_patch_prefetch(args_buf) != 0) {
+        asb_log(L"Tools disc: download failed. Other OS VMs will start without it; "
+                L"it is retried on the next start.");
+        remove_dir_recursive(staging);
+        goto done;
+    }
+    swprintf_s(wsl_out, MAX_PATH, L"%s\\wsl-deps", staging);
+    swprintf_s(args_buf, 2048, L"--prefetch-wsl-deps --out-dir \"%s\"", wsl_out);
+    if (spawn_iso_patch_prefetch(args_buf) != 0)
+        asb_log(L"Tools disc: Microsoft D3D12 libraries were not downloaded; the guest "
+                L"uses the host's copies instead.");
+
+    GetModuleFileNameW(g_dll_module, exe_dir, MAX_PATH);
+    slash = wcsrchr(exe_dir, L'\\'); if (slash) *slash = L'\0';
+    swprintf_s(res, MAX_PATH, L"%s\\resources\\other-os", exe_dir);
+    if (!copy_dir_files(res, staging)) {
+        swprintf_s(res, MAX_PATH, L"%s\\other-os", exe_dir);
+        if (!copy_dir_files(res, staging)) {
+            asb_log(L"Tools disc: install.sh not found next to App Sandbox (resources\\other-os).");
+            remove_dir_recursive(staging);
+            goto done;
+        }
+    }
+
+    swprintf_s(tmp_iso, MAX_PATH, L"%s.tmp", iso);
+    DeleteFileW(tmp_iso);
+    hr = iso_create_from_dir_udf(tmp_iso, staging, L"ASB_TOOLS");
+    remove_dir_recursive(staging);
+    if (FAILED(hr) || !MoveFileExW(tmp_iso, iso, MOVEFILE_REPLACE_EXISTING)) {
+        asb_log(L"Tools disc: could not write %s (0x%08X).", iso, FAILED(hr) ? hr : HRESULT_FROM_WIN32(GetLastError()));
+        DeleteFileW(tmp_iso);
+        goto done;
+    }
+    asb_log(L"Tools disc ready: %s", iso);
+
+attach:
+    /* Hot-add it to Other OS VMs that are already running without it. */
+    EnterCriticalSection(&g_cs);
+    for (i = 0; i < g_vm_count && n_ids < ASB_MAX_VMS; i++)
+        if (is_other_os(VM_AT(i).os_type) && VM_AT(i).running && !VM_AT(i).tools_iso_attached)
+            ids[n_ids++] = VM_AT(i).unique_id;
+    LeaveCriticalSection(&g_cs);
+    for (i = 0; i < n_ids; i++) {
+        VmInstance *vm = asb_find_vm_by_id(ids[i]);
+        if (!vm || !vm->running || vm->tools_iso_attached) continue;
+        hr = hcs_attach_iso(vm, 3, iso);
+        if (SUCCEEDED(hr)) {
+            vm->tools_iso_attached = TRUE;
+            asb_log(L"Tools disc inserted into \"%s\".", vm->name);
+        } else {
+            asb_log(L"Tools disc will appear in \"%s\" after it is stopped and started again (0x%08X).",
+                    vm->name, hr);
+        }
+    }
+
+done:
+    InterlockedExchange(&g_guest_tools_building, 0);
+    return 0;
+}
+
+static void guest_tools_prepare(VmConfig *config)
+{
+    wchar_t iso[MAX_PATH];
+    HANDLE thread;
+    config->tools_iso_path[0] = L'\0';
+    if (!is_other_os(config->os_type)) return;
+    guest_tools_iso_path(iso, MAX_PATH);
+    if (GetFileAttributesW(iso) != INVALID_FILE_ATTRIBUTES) {
+        wcscpy_s(config->tools_iso_path, MAX_PATH, iso);
+        return;
+    }
+    if (InterlockedCompareExchange(&g_guest_tools_building, 1, 0) != 0) return;
+    thread = CreateThread(NULL, 0, guest_tools_build_thread, NULL, 0, NULL);
+    if (thread) CloseHandle(thread);
+    else InterlockedExchange(&g_guest_tools_building, 0);
+}
+
 /* ---- Run iso-patch.exe --ubuntu-to-vhdx and stream its progress. ----
  *
  * Parallel helper for the Linux flow. Spawns iso-patch.exe, parses
@@ -3635,9 +3786,7 @@ ASB_API HRESULT asb_vm_create_with_id(const AsbVmConfig *config, AsbVmId *create
             asb_alert(error);
             return E_INVALIDARG;
         }
-        cfg.test_mode = FALSE;
-        cfg.gpu_mode = GPU_NONE;
-        cfg.gpu_id[0] = L'\0';
+        cfg.test_mode = FALSE;   /* Secure Boot stays off for non-Windows guests */
         cfg.ssh_enabled = FALSE;
         cfg.ssh_deploy_key = FALSE;
         cfg.admin_user[0] = L'\0';
@@ -4052,6 +4201,7 @@ build_failed:
     /* Create HCS VM */
     asb_log(L"Creating %sVM \"%s\"...", is_template_create ? L"template " : L"", cfg.name);
     if (_wcsicmp(cfg.os_type, L"Windows") == 0) prepare_gpu_driver_shares(&cfg, TRUE);
+    guest_tools_prepare(&cfg);
     hr = (endpoint_guid_str[0] != L'\0')
         ? hcs_create_vm_with_endpoint(&cfg, endpoint_guid_str, inst)
         : hcs_create_vm(&cfg, inst);

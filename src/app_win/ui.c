@@ -1363,11 +1363,13 @@ static void handle_webview2_message(const wchar_t *json)
     } else if (wcscmp(action, L"shutdownVm") == 0) {
         int idx;
         if (json_vm_index(json, &idx)) {
-            if (vm_is_other_os(asb_vm_instance(asb_vm_get(idx)))) {
+            VmInstance *target = asb_vm_instance(asb_vm_get(idx));
+            if (vm_is_other_os(target) && !target->agent_online) {
                 /* No agent to ask: keep the window open so the user can shut
                    down from the guest's own menu. */
-                ui_show_alert(L"This VM has no App Sandbox agent, so it cannot be shut down from here. "
-                              L"Shut it down from inside the VM, or use Force Stop.");
+                ui_show_alert(L"The App Sandbox agent is not running in this VM, so it cannot be shut down from here. "
+                              L"Shut it down from inside the VM, or use Force Stop. "
+                              L"Installing the App Sandbox Tools disc in the VM adds the agent.");
                 return;
             }
             safe_destroy_rdp(idx);
@@ -1872,7 +1874,9 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     {
         reconcile_displays();
         VmInstance *inst = asb_find_vm_by_id((UINT64)lp);
-        if (inst && inst->running && inst->agent_online && !inst->display_suppressed && !inst->shutdown_requested) {
+        /* Other OS keeps the basic display: its agent only does GPU and power. */
+        if (inst && !vm_is_other_os(inst) && inst->running && inst->agent_online &&
+            !inst->display_suppressed && !inst->shutdown_requested) {
             int i, count = asb_vm_count();
             for (i = 0; i < count; i++) {
                 if (asb_vm_instance(asb_vm_get(i)) != inst) continue;

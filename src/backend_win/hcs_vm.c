@@ -985,7 +985,7 @@ BOOL hcs_build_vm_json(const VmConfig *config, const wchar_t *endpoint_guid,
     wchar_t res_esc[MAX_PATH * 2];
     wchar_t vmgs_esc[MAX_PATH * 2];
     wchar_t vmrs_esc[MAX_PATH * 2];
-    wchar_t res_section[512];
+    wchar_t res_section[2048];
     wchar_t net_section[512];
     wchar_t secureboot_section[512];
     wchar_t nested_section[128];
@@ -1012,8 +1012,16 @@ BOOL hcs_build_vm_json(const VmConfig *config, const wchar_t *endpoint_guid,
     res_section[0] = L'\0';
     if (config->resources_iso_path[0] != L'\0') {
         escape_json_path(config->resources_iso_path, res_esc, MAX_PATH * 2);
-        swprintf_s(res_section, 512,
+        swprintf_s(res_section, ARRAYSIZE(res_section),
             L",\"2\":{\"Type\":\"Iso\",\"Path\":\"%s\"}", res_esc);
+    }
+    /* Other OS: App Sandbox Tools disc (GPU driver + agent installer) at LUN 3. */
+    if (config->tools_iso_path[0] != L'\0') {
+        wchar_t tools_esc[MAX_PATH * 2];
+        size_t used = wcslen(res_section);
+        escape_json_path(config->tools_iso_path, tools_esc, MAX_PATH * 2);
+        swprintf_s(res_section + used, ARRAYSIZE(res_section) - used,
+            L",\"3\":{\"Type\":\"Iso\",\"Path\":\"%s\"}", tools_esc);
     }
 
     /* Network adapter — skip for template VMs (no network during template creation) */
@@ -1314,6 +1322,8 @@ HRESULT hcs_create_vm(const VmConfig *config, VmInstance *instance)
         }
         if (config->resources_iso_path[0] != L'\0')
             pfnGrantAccess(config->name, config->resources_iso_path);
+        if (config->tools_iso_path[0] != L'\0')
+            pfnGrantAccess(config->name, config->tools_iso_path);
     }
 
     /* Build JSON — endpoint_guid is set later by caller if networking is used */
@@ -1353,6 +1363,7 @@ HRESULT hcs_create_vm(const VmConfig *config, VmInstance *instance)
     if (SUCCEEDED(hr)) {
         wcscpy_s(instance->name, 256, config->name);
         wcscpy_s(instance->os_type, 32, config->os_type);
+        instance->tools_iso_attached = config->tools_iso_path[0] != L'\0';
         wcscpy_s(instance->vhdx_path, MAX_PATH, config->vhdx_path);
         wcscpy_s(instance->image_path, MAX_PATH, config->image_path);
         instance->ram_mb = config->ram_mb;
@@ -1408,6 +1419,8 @@ HRESULT hcs_create_vm_with_endpoint(const VmConfig *config, const wchar_t *endpo
         }
         if (config->resources_iso_path[0] != L'\0')
             pfnGrantAccess(config->name, config->resources_iso_path);
+        if (config->tools_iso_path[0] != L'\0')
+            pfnGrantAccess(config->name, config->tools_iso_path);
     }
 
     if (!hcs_build_vm_json(config, endpoint_guid, json, 16384))
@@ -1446,6 +1459,7 @@ HRESULT hcs_create_vm_with_endpoint(const VmConfig *config, const wchar_t *endpo
     if (SUCCEEDED(hr)) {
         wcscpy_s(instance->name, 256, config->name);
         wcscpy_s(instance->os_type, 32, config->os_type);
+        instance->tools_iso_attached = config->tools_iso_path[0] != L'\0';
         wcscpy_s(instance->vhdx_path, MAX_PATH, config->vhdx_path);
         wcscpy_s(instance->image_path, MAX_PATH, config->image_path);
         instance->ram_mb = config->ram_mb;
@@ -1590,6 +1604,28 @@ void hcs_detach_network(VmInstance *instance)
         ui_log(L"Network adapter detach failed (0x%08X).", hr);
 }
 
+HRESULT hcs_attach_iso(VmInstance *instance, int lun, const wchar_t *iso_path)
+{
+    HCS_OPERATION op;
+    HRESULT hr;
+    wchar_t json[1024], esc[MAX_PATH * 2];
+
+    if (!pfnModify || !instance || !instance->handle || !iso_path || !iso_path[0])
+        return E_NOT_VALID_STATE;
+    if (pfnGrantAccess) pfnGrantAccess(instance->name, iso_path);
+    escape_json_path(iso_path, esc, MAX_PATH * 2);
+    swprintf_s(json, ARRAYSIZE(json),
+        L"{"
+        L"\"ResourcePath\":\"VirtualMachine/Devices/Scsi/Primary/Attachments/%d\","
+        L"\"RequestType\":\"Add\","
+        L"\"Settings\":{\"Type\":\"Iso\",\"Path\":\"%s\"}"
+        L"}", lun, esc);
+    op = pfnCreateOp(NULL, NULL);
+    if (!op) return E_OUTOFMEMORY;
+    hr = pfnModify(instance->handle, op, json, NULL);
+    return hcs_exec_and_wait(hr, op);
+}
+
 HRESULT hcs_stop_vm(VmInstance *instance)
 {
     if (!instance->handle)
@@ -1605,8 +1641,8 @@ HRESULT hcs_stop_vm(VmInstance *instance)
     }
 
     if (_wcsicmp(instance->os_type, L"Other") == 0)
-        ui_log(L"\"%s\" has no App Sandbox agent. Shut it down from inside the VM, or use Force Stop.",
-               instance->name);
+        ui_log(L"The App Sandbox agent is not running in \"%s\" (install it from the Tools disc). "
+               L"Shut it down from inside the VM, or use Force Stop.", instance->name);
     else
         ui_log(L"Guest agent unavailable. Use Force Stop to terminate the VM.");
     return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);

@@ -51,7 +51,7 @@ On a Windows host it adds:
 - **Setups.** Keep several data folders, each with its own VM list, and switch between them
   from the **Setup** button. Each setup shows which VMs it holds.
 - **Other OS.** Install Linux Mint, Fedora, Arch, Debian or another OS from its own installer
-  ISO. See [Other OS](#other-os-windows-host).
+  ISO, with GPU acceleration for Linux guests. See [Other OS](#other-os-windows-host).
 - **Builds and releases from GitHub Actions.** See
   [Building and releasing](#building-and-releasing-this-fork).
 
@@ -174,17 +174,43 @@ then create the VM.
 - The VM boots the ISO on a blank disk, and its window opens by itself. Install the OS there
   the way you would on a PC. You create the user account in the OS's own installer.
 - When the installer finishes, restart from inside the VM. It boots the installed system
-  from the disk. The ISO stays attached as a DVD drive.
-- Shut it down from inside the VM, or use Force Stop. App Sandbox has no agent in these VMs,
-  so its Shutdown button can't ask the guest to shut down.
+  from the disk. The installer ISO stays attached as a DVD drive.
 - Networking uses **Internal** (or **External**), which gives the VM an address by DHCP. NAT
   is not offered, because it needs the App Sandbox agent to set the address.
-- Secure Boot is off, so any installer boots.
+- Secure Boot is off, so any installer boots, and so do the GPU kernel module and other
+  unsigned drivers.
 
-What you don't get, because they need App Sandbox's guest agent or drivers: shared
-clipboard, sound, GPU acceleration, SSH, screen resizing, file transfers and the
-API's screenshots and input. The window is Hyper-V's basic display (up to 1024x768 at
-first; most Linux desktops let you pick a larger resolution in their display settings).
+### GPU acceleration (Linux guests)
+
+Other OS VMs also get a second disc, **ASB_TOOLS**. App Sandbox builds it the first time
+you create an Other OS VM (it downloads the pinned Linux guest sources), keeps it in the
+data folder's `guest-tools` folder, and inserts it into the VM when it is ready.
+
+1. Create the VM with **GPU: Default GPU** (or change it later in Edit).
+2. Install your distribution and log in. The VM needs internet access.
+3. Open a terminal and run the installer from the disc:
+   ```
+   sudo bash /run/media/$USER/ASB_TOOLS/install.sh    # Fedora, Arch, openSUSE
+   sudo bash /media/$USER/ASB_TOOLS/install.sh        # Debian, Ubuntu, Mint
+   ```
+   It uses apt, dnf, pacman or zypper to install build tools and kernel headers, builds
+   the `dxgkrnl` GPU module with DKMS (so it is rebuilt after kernel updates), installs the
+   App Sandbox agent and Microsoft's D3D12 libraries, and sets up Mesa's D3D12 driver.
+4. Restart the VM, then start apps on the host GPU with `appsandbox-gpu <program>`, for
+   example `appsandbox-gpu glxinfo -B`. For Steam games, set the launch options to
+   `appsandbox-gpu %command%`.
+
+Only apps started with `appsandbox-gpu` render on the host GPU. The desktop itself keeps
+its normal driver, because its compositor can't show D3D12 buffers on the VM display. Once
+the agent is installed, App Sandbox's Shutdown button works too. Without it, shut down from
+inside the VM or use Force Stop. The installer log is `/var/log/appsandbox-install.log`.
+
+The GPU module is built against your distribution's kernel. A very new kernel can be ahead
+of what the module supports; the installer says so if the build fails.
+
+Still not available for Other OS: shared clipboard, sound, SSH, screen resizing, file
+transfers and the API's screenshots and input. The window is Hyper-V's basic display;
+most Linux desktops let you pick a larger resolution in their display settings.
 
 ## Building and releasing (this fork)
 

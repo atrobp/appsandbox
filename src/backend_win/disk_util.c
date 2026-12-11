@@ -857,8 +857,8 @@ static HRESULT write_stream_to_file(IStream *stream, const wchar_t *path)
 }
 
 /* Build an ISO9660+Joliet image from a staging directory using IMAPI2 */
-static HRESULT create_iso_from_dir(const wchar_t *iso_path, const wchar_t *staging_dir,
-                                    const wchar_t *volume_label)
+static HRESULT create_iso_from_dir_fs(const wchar_t *iso_path, const wchar_t *staging_dir,
+                                       const wchar_t *volume_label, LONG file_systems)
 {
     IFileSystemImage *pImage = NULL;
     IFsiDirectoryItem *pRoot = NULL;
@@ -874,9 +874,9 @@ static HRESULT create_iso_from_dir(const wchar_t *iso_path, const wchar_t *stagi
         return hr;
     }
 
-    /* ISO 9660 + Joliet (needed for long filenames like autounattend.xml) */
-    pImage->lpVtbl->put_FileSystemsToCreate(pImage,
-        FsiFileSystemISO9660 | FsiFileSystemJoliet);
+    /* ISO 9660 + Joliet (needed for long filenames like autounattend.xml);
+       the Linux tools disc adds UDF for deep trees and long names. */
+    pImage->lpVtbl->put_FileSystemsToCreate(pImage, (FsiFileSystems)file_systems);
 
     bstrLabel = SysAllocString(volume_label);
     pImage->lpVtbl->put_VolumeName(pImage, bstrLabel);
@@ -919,6 +919,23 @@ cleanup:
 }
 
 /* Remove a directory and all files in it (two levels deep for subdirs like drivers\) */
+static HRESULT create_iso_from_dir(const wchar_t *iso_path, const wchar_t *staging_dir,
+                                    const wchar_t *volume_label)
+{
+    return create_iso_from_dir_fs(iso_path, staging_dir, volume_label,
+                                  FsiFileSystemISO9660 | FsiFileSystemJoliet);
+}
+
+HRESULT iso_create_from_dir_udf(const wchar_t *iso_path, const wchar_t *dir,
+                                const wchar_t *volume_label)
+{
+    HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    HRESULT hr = create_iso_from_dir_fs(iso_path, dir, volume_label,
+        FsiFileSystemISO9660 | FsiFileSystemJoliet | FsiFileSystemUDF);
+    if (SUCCEEDED(init)) CoUninitialize();
+    return hr;
+}
+
 static void remove_staging_dir(const wchar_t *dir)
 {
     wchar_t pattern[MAX_PATH], full[MAX_PATH];

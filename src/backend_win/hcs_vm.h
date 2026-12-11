@@ -49,6 +49,7 @@ typedef struct {
     BOOL    ssh_enabled;             /* TRUE = install OpenSSH Server in guest */
     BOOL    ssh_deploy_key;          /* TRUE = deploy the AppSandbox public key (needs ssh_enabled) */
     wchar_t unattend_path[MAX_PATH]; /* user-supplied answer file; empty = AppSandbox generates one */
+    wchar_t tools_iso_path[MAX_PATH]; /* Other OS: App Sandbox Tools disc at SCSI LUN 3; empty = none */
 } VmConfig;
 
 /* Runtime state of a VM */
@@ -115,6 +116,7 @@ typedef struct {
     volatile LONG agent_version;
     volatile LONG legacy_disk_resize_supported;
     BOOL        state_save_pending;
+    BOOL        tools_iso_attached;      /* Other OS: Tools disc is on this run's compute system */
 } VmInstance;
 
 /* Initialize HCS - loads computecore.dll dynamically.
@@ -126,6 +128,9 @@ void hcs_cleanup(void);
 
 /* Destroy a stale HCS system left over from a previous run. */
 void hcs_destroy_stale(const wchar_t *name);
+
+/* Hot-add an ISO as a DVD at SCSI LUN `lun` of a running VM. */
+HRESULT hcs_attach_iso(VmInstance *instance, int lun, const wchar_t *iso_path);
 
 /* Create a VM from configuration. Populates instance on success. */
 HRESULT hcs_create_vm(const VmConfig *config, VmInstance *instance);

@@ -162,9 +162,10 @@ selecting Windows 11, Ubuntu 26.04 LTS, Other OS, and macOS 27 respectively. Use
 
 `otheros` (Windows host) boots any installer ISO in `imagePath` on a blank disk; you
 install the OS yourself in the VM window. `adminUser` and `adminPass` are not needed.
-It has no guest agent, so SSH, screenshots, input, file transfers, GPU and graceful
-shutdown are unavailable, and NAT (`networkMode` 1) is replaced by Internal (3), which
-assigns addresses by DHCP.
+For a Linux guest, GPU acceleration (`gpuMode` 1) and graceful shutdown work once the
+installer on the App Sandbox Tools disc has been run in the guest. SSH, screenshots,
+input and file transfers are unavailable, and NAT (`networkMode` 1) is replaced by
+Internal (3), which assigns addresses by DHCP.
 
 Windows guests support direct Unicode input through the AppSandbox guest input
 helper. Native macOS and Ubuntu guests support physical keys and text

@@ -108,7 +108,7 @@ function applyOsTypeUI() {
     for (var w = 0; w < needsWindows.length; w++) needsWindows[w].style.display = isWindows ? '' : 'none';
     /* ISO picker shows for both Windows and Linux now. */
     for (var j = 0; j < needsIso.length; j++) needsIso[j].style.display = (isWindows || isLinux || isOther) ? '' : 'none';
-    /* Other OS: manual install with no agent, so no account, GPU or options. */
+    /* Other OS: manual install, so no account or App Sandbox options. */
     modal.querySelectorAll('.hide-for-other').forEach(function(el) { el.style.display = isOther ? 'none' : ''; });
     modal.querySelectorAll('.other-only').forEach(function(el) { el.style.display = isOther ? '' : 'none'; });
     applyOtherOsNetwork(isOther);
@@ -855,8 +855,8 @@ function gatherConfig() {
         hddGb:       document.getElementById('hdd-size').valueAsNumber,
         ramMb:       alignRamMb(document.getElementById('ram-size').valueAsNumber),
         cpuCores:    document.getElementById('cpu-cores').valueAsNumber,
-        gpuMode:     other ? 0 : gpu.gpuMode,
-        gpuId:       other ? undefined : gpu.gpuId,
+        gpuMode:     gpu.gpuMode,
+        gpuId:       gpu.gpuId,
         networkMode: hostBridge.isMac ? 1 : parseInt(document.getElementById('net-mode').value),
         netAdapter:  hostBridge.isMac ? '' : document.getElementById('net-adapter').value,
         adminUser:   other ? '' : document.getElementById('admin-user').value.trim(),
@@ -1474,15 +1474,8 @@ function openEditVmModal(idx) {
     document.getElementById('edit-hdd-size').value = vm.hddGb;
     document.getElementById('edit-hdd-size').min = vm.hddGb;
     setGpuSelection('edit-gpu-mode', vm);
-    /* Other OS: no guest drivers for GPU sharing, and no agent for NAT's
-       static address, so hide those choices. */
+    /* Other OS: no agent to set NAT's static address, so hide NAT. */
     var other = vm.osType === 'otheros';
-    var gpuRow = document.getElementById('edit-gpu-mode').closest('.form-row');
-    var gpuLabel = document.querySelector('label[for="edit-gpu-mode"]');
-    if (!hostBridge.isMac) {
-        gpuRow.style.display = other ? 'none' : '';
-        if (gpuLabel) gpuLabel.style.display = other ? 'none' : '';
-    }
     var editNat = document.querySelector('#edit-net-mode option[value="1"]');
     if (editNat) { editNat.disabled = other; editNat.hidden = other; }
     document.getElementById('edit-net-mode').value = String(vm.networkMode);
