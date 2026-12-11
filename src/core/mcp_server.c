@@ -165,7 +165,7 @@ static char *tool_error(const char *message)
 static const char *instructions=
     "AppSandbox exposes one host MCP backed by the same API used for VM operations. "
     "Discover VMs with vm_list and templates with template_list. Use their explicit vm_id or template_id. "
-    "Use windows11 for Windows 11, ubuntu2604lts for Ubuntu 26.04 LTS, and macos27 for macOS 27. On a Windows host, otheros boots any other installer ISO on a blank disk for a manual install through the VM window; GPU acceleration comes from the App Sandbox Tools disc installer run in the guest, and SSH, clipboard, screenshots and input do not work for it. Use osName and capabilities.guestOsNames for display labels. "
+    "Use windows11 for Windows 11, ubuntu2604lts for Ubuntu 26.04 LTS, and macos27 for macOS 27. On a Windows host, otheros boots any other installer ISO on a blank disk for a manual install through the VM window; the App Sandbox window, clipboard and GPU acceleration come from the App Sandbox Tools disc installer run in the guest, and SSH, screenshots and input do not work for it. Use osName and capabilities.guestOsNames for display labels. "
     "Set openDisplay to false for windowless starts. "
     "Before desktop input call input_request_control with your identity, model vendor, exact model identifier, "
     "and a purpose of at most 300 characters. Use unknown when vendor or model information is unavailable. "

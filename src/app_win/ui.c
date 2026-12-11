@@ -803,11 +803,32 @@ static BOOL vm_is_other_os(const VmInstance *vm)
     return vm && _wcsicmp(vm->os_type, L"Other") == 0;
 }
 
-/* Other OS VMs have no agent, so their only display is the RDP basic
-   session. It opens on its own once vmwp.exe has created the VM's pipe,
-   once per run; closing the window keeps it closed until Connect. */
+/* Other OS VMs start on the RDP basic session: it shows the installer and
+   boot messages with no guest software. It opens on its own once vmwp.exe
+   has created the VM's pipe, once per run; closing the window keeps it
+   closed until Connect. Once the Tools disc's services are installed and
+   the agent reports the guest's screen ready (idd_status:ok), the VM moves
+   to the App Sandbox (IDD) window, once per run, like Ubuntu VMs. */
 #define OTHER_DISPLAY_TIMER_ID 0xA5D1
 static UINT64 g_other_auto_opened[ASB_MAX_VMS];
+static UINT64 g_other_idd_switched[ASB_MAX_VMS];
+
+static BOOL other_idd_ready(const VmInstance *v)
+{
+    return v && v->running && v->agent_online && v->idd_ready;
+}
+
+/* Remember v in a per-run id list; FALSE if it was already there. */
+static BOOL other_mark_once(UINT64 *ids, const VmInstance *v)
+{
+    int j, free_slot = -1;
+    for (j = 0; j < ASB_MAX_VMS; j++) {
+        if (ids[j] == v->unique_id) return FALSE;
+        if (!ids[j] && free_slot < 0) free_slot = j;
+    }
+    if (free_slot >= 0) ids[free_slot] = v->unique_id;
+    return TRUE;
+}
 
 static BOOL auto_open_other_displays(void)
 {
@@ -816,6 +837,8 @@ static BOOL auto_open_other_displays(void)
     for (j = 0; j < ASB_MAX_VMS; j++) {
         VmInstance *v = g_other_auto_opened[j] ? asb_find_vm_by_id(g_other_auto_opened[j]) : NULL;
         if (!v || !v->running) g_other_auto_opened[j] = 0;
+        v = g_other_idd_switched[j] ? asb_find_vm_by_id(g_other_idd_switched[j]) : NULL;
+        if (!v || !v->running) g_other_idd_switched[j] = 0;
     }
     for (i = 0; i < count && i < ASB_MAX_VMS; i++) {
         VmInstance *v = asb_vm_instance(asb_vm_get(i));
@@ -824,6 +847,17 @@ static BOOL auto_open_other_displays(void)
         int free_slot = -1;
         if (!vm_is_other_os(v) || !v->running || v->display_suppressed || v->shutdown_requested)
             continue;
+        if (other_idd_ready(v)) {
+            if (other_mark_once(g_other_idd_switched, v)) {
+                other_mark_once(g_other_auto_opened, v);
+                if (g_displays[i] && vm_display_is_open(g_displays[i])) {
+                    ui_log(L"Screen ready - switching \"%s\" to the App Sandbox window.", v->name);
+                    safe_destroy_rdp(i);
+                }
+                if (!g_idd_displays[i]) do_connect_idd(i);
+            }
+            continue;
+        }
         for (j = 0; j < ASB_MAX_VMS; j++) {
             if (g_other_auto_opened[j] == v->unique_id) opened = TRUE;
             else if (!g_other_auto_opened[j] && free_slot < 0) free_slot = j;
@@ -848,7 +882,7 @@ static void do_connect_vm(int idx)
     vm = asb_vm_instance(asb_vm_get(idx));
     if (!vm || !vm->running) return;
     asb_vm_set_display_suppressed((AsbVm)vm, FALSE);
-    if (vm_is_other_os(vm)) {
+    if (vm_is_other_os(vm) && !other_idd_ready(vm)) {
         if (g_displays[idx] && vm_display_is_open(g_displays[idx])) return;
         do_connect_rdp(idx);
         return;
@@ -1874,7 +1908,8 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     {
         reconcile_displays();
         VmInstance *inst = asb_find_vm_by_id((UINT64)lp);
-        /* Other OS keeps the basic display: its agent only does GPU and power. */
+        /* Other OS switches to IDD from auto_open_other_displays, once the
+           agent reports the guest's screen ready (not merely agent online). */
         if (inst && !vm_is_other_os(inst) && inst->running && inst->agent_online &&
             !inst->display_suppressed && !inst->shutdown_requested) {
             int i, count = asb_vm_count();

@@ -51,7 +51,8 @@ On a Windows host it adds:
 - **Setups.** Keep several data folders, each with its own VM list, and switch between them
   from the **Setup** button. Each setup shows which VMs it holds.
 - **Other OS.** Install Linux Mint, Fedora, Arch, Debian or another OS from its own installer
-  ISO, with GPU acceleration for Linux guests. See [Other OS](#other-os-windows-host).
+  ISO. Linux guests get the App Sandbox window (sound, shared clipboard, resizing) and GPU
+  acceleration from a tools disc. See [Other OS](#other-os-windows-host).
 - **Builds and releases from GitHub Actions.** See
   [Building and releasing](#building-and-releasing-this-fork).
 
@@ -186,7 +187,7 @@ then create the VM.
 - Secure Boot is off, so any installer boots, and so do the GPU kernel module and other
   unsigned drivers.
 
-### GPU acceleration (Linux guests)
+### App Sandbox window and GPU acceleration (Linux guests)
 
 Other OS VMs also get a second disc, **ASB_TOOLS**. App Sandbox builds it the first time
 you create an Other OS VM (it downloads the pinned Linux guest sources), keeps it in the
@@ -200,9 +201,13 @@ data folder's `guest-tools` folder, and inserts it into the VM when it is ready.
    sudo bash /media/$USER/ASB_TOOLS/install.sh        # Debian, Ubuntu, Mint
    ```
    It uses apt, dnf, pacman or zypper to install build tools and kernel headers, builds
-   the `dxgkrnl` GPU module with DKMS (so it is rebuilt after kernel updates), installs the
-   App Sandbox agent and Microsoft's D3D12 libraries, and sets up Mesa's D3D12 driver.
-3. Stop the VM, set **GPU: Default GPU** in Edit, start it, then start apps on the host GPU with `appsandbox-gpu <program>`, for
+   the `dxgkrnl` GPU module and the `asb_drm` virtual screen with DKMS (so they are rebuilt
+   after kernel updates), installs the App Sandbox agent with its display, input, sound and
+   clipboard services, and sets up Microsoft's D3D12 libraries and Mesa's D3D12 driver.
+3. Restart the VM from inside it and log in. App Sandbox switches from the basic window to
+   its own window, like Ubuntu VMs: right-click the title bar to match the window size, go
+   full screen, mute sound or send keyboard shortcuts to the VM. The clipboard is shared.
+4. Stop the VM, set **GPU: Default GPU** in Edit, start it, then start apps on the host GPU with `appsandbox-gpu <program>`, for
    example `appsandbox-gpu glxinfo -B`. For Steam games, set the launch options to
    `appsandbox-gpu %command%`.
 
@@ -214,9 +219,16 @@ inside the VM or use Force Stop. The installer log is `/var/log/appsandbox-insta
 The GPU module is built against your distribution's kernel. A very new kernel can be ahead
 of what the module supports; the installer says so if the build fails.
 
-Still not available for Other OS: shared clipboard, sound, SSH, screen resizing, file
-transfers and the API's screenshots and input. The window is Hyper-V's basic display;
-most Linux desktops let you pick a larger resolution in their display settings.
+The basic window keeps showing Hyper-V's own screen (boot messages and the text console),
+so if the App Sandbox window ever stays empty, open the VM with Connect before logging in,
+or check `journalctl -u appsandbox-display`. On X11 desktops (Cinnamon, MATE, Xfce) a small
+helper, `appsandbox-x11-resize`, applies the window size; GNOME does it by itself. KDE
+Plasma on Wayland may show the Hyper-V screen as a second monitor.
+
+Without the Tools disc installer, the VM keeps the basic window, without sound, clipboard
+or resizing; most Linux desktops let you pick a larger resolution in their display
+settings. Not available for Other OS: SSH, file transfers and the API's screenshots and
+input.
 
 ## Building and releasing (this fork)
 

@@ -1214,19 +1214,19 @@ function buildRowCells(vm, i, statusTd) {
     updateStatusCell(statusTd, vm);
 
     var agentTd = document.createElement('td');
-    var agentOff = !vm.running || vm.isTemplate || vm.osType === 'otheros';
+    var agentOff = !vm.running || vm.isTemplate;
     var dotClass = 'agent-dot' + (vm.agentOnline ? ' online' : '') + (agentOff ? ' disabled' : '');
     agentTd.innerHTML = '<span class="' + dotClass + '"></span>';
-    agentTd.title = vm.osType === 'otheros'
-        ? 'Other OS VMs do not run the in-VM agent'
-        : vm.isTemplate
+    agentTd.title = vm.isTemplate
         ? 'Templates do not run the in-VM agent'
         : (!vm.running
             ? 'VM is not running'
             : (vm.agentOnline
                 ? 'In-VM agent is connected — host can manage the guest'
-                : 'In-VM agent is not connected'));
-    if (!vm.isTemplate && vm.osType !== 'otheros')
+                : (vm.osType === 'otheros'
+                    ? 'In-VM agent is not connected (install it from the ASB_TOOLS disc)'
+                    : 'In-VM agent is not connected')));
+    if (!vm.isTemplate)
         agentTd.title += '\nAgent version: ' + (vm.agentVersion || 'Unknown');
 
     var bld = vm.buildingVhdx || vm.starting;

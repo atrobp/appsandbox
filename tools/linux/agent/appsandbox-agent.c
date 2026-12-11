@@ -191,10 +191,15 @@ static int vsock_bind_listen_privileged(unsigned port)
     return s;
 }
 
-/* Find the active user's Mutter-XWayland auth cookie. Sets *out to a
- * NUL-terminated path on success, leaves it untouched otherwise.
- * Caller must already be in the user's uid context if checking
- * readability matters. */
+/* Find the active user's X authority file. Sets *out to a NUL-terminated
+ * path on success, leaves it untouched otherwise.
+ *
+ * GNOME (Wayland) drops a Mutter-XWayland cookie in the runtime dir. Plain
+ * X11 sessions (LightDM / Cinnamon, MATE, Xfce, or GDM on Xorg) have an X
+ * server on :0 and keep the cookie in the runtime dir (GDM) or in
+ * ~/.Xauthority (LightDM, SDDM). The runtime dir only exists while the user
+ * is logged in, so a stale ~/.Xauthority from an earlier login is skipped
+ * by the /run/user scan in find_graphical_session_uid. */
 static void find_mutter_xauth(uid_t uid, char *out, size_t cap)
 {
     char xdg_rt[64];
@@ -205,10 +210,25 @@ static void find_mutter_xauth(uid_t uid, char *out, size_t cap)
     while ((de = readdir(d))) {
         if (strncmp(de->d_name, ".mutter-Xwaylandauth.", 21) == 0) {
             snprintf(out, cap, "%s/%s", xdg_rt, de->d_name);
-            break;
+            closedir(d);
+            return;
         }
     }
     closedir(d);
+
+    if (access("/tmp/.X11-unix/X0", F_OK) != 0) return;
+    char path[512];
+    struct stat st;
+    snprintf(path, sizeof(path), "%s/gdm/Xauthority", xdg_rt);
+    if (stat(path, &st) == 0 && S_ISREG(st.st_mode)) {
+        snprintf(out, cap, "%s", path);
+        return;
+    }
+    struct passwd *pw = getpwuid(uid);
+    if (!pw || !pw->pw_dir) return;
+    snprintf(path, sizeof(path), "%s/.Xauthority", pw->pw_dir);
+    if (stat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == uid)
+        snprintf(out, cap, "%s", path);
 }
 
 /* True if the UID looks like a regular human user we can spawn the
@@ -359,7 +379,11 @@ static void spawn_clipboard_helper_locked(void)
         char xdg_rt[64];
         snprintf(xdg_rt, sizeof(xdg_rt), "/run/user/%u", (unsigned)pw->pw_uid);
         setenv("XDG_RUNTIME_DIR", xdg_rt, 1);
-        setenv("WAYLAND_DISPLAY", "wayland-0", 1);
+        {
+            char wl[96];
+            snprintf(wl, sizeof(wl), "%s/wayland-0", xdg_rt);
+            if (access(wl, F_OK) == 0) setenv("WAYLAND_DISPLAY", "wayland-0", 1);
+        }
 
         char xauth[512] = {0};
         find_mutter_xauth(pw->pw_uid, xauth, sizeof(xauth));

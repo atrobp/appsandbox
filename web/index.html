@@ -83,11 +83,11 @@
             <div class="other-os-note other-only" style="display:none">
                 Boots any installer ISO (Linux Mint, Fedora, Arch, Debian...) on a blank disk.
                 You install it yourself in the VM window, which opens when the VM starts, then
-                restart from inside the VM. For GPU acceleration on Linux, install with GPU None,
-                run <code>install.sh</code> from the <b>ASB_TOOLS</b> disc in the VM (needs
-                internet), then set GPU to Default GPU in Edit and start apps with
-                <code>appsandbox-gpu &lt;app&gt;</code>.
-                No shared clipboard, sound, SSH or screen resizing.
+                restart from inside the VM. On Linux, install with GPU None, then run
+                <code>install.sh</code> from the <b>ASB_TOOLS</b> disc in the VM (needs internet) and
+                restart: the VM moves to the App Sandbox window, with sound, shared clipboard and
+                window resizing. For GPU acceleration, then set GPU to Default GPU in Edit and
+                start apps with <code>appsandbox-gpu &lt;app&gt;</code>.
             </div>
 
             <label for="vm-name">VM Name:</label>

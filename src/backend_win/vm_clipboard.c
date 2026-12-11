@@ -1049,7 +1049,7 @@ ASB_API void vm_clipboard_set_sync_enabled(VmClipboard clip, BOOL enabled)
     if ((BOOL)clip->sync_enabled == enabled) return;
 
     clip->sync_enabled = enabled;
-    if (enabled && _wcsicmp(clip->os_type, L"Linux") == 0)
+    if (enabled && _wcsicmp(clip->os_type, L"Windows") != 0)
         InterlockedExchange(&clip->pushed_sequence, 0);
     clip_log(clip, L"CLIP: Window %s — clipboard sync %s.",
              enabled ? L"focused" : L"unfocused",

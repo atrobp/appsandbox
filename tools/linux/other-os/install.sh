@@ -1,11 +1,16 @@
 #!/bin/bash
 # App Sandbox guest tools for "Other OS" Linux VMs.
 #
-# Sets up GPU acceleration (GPU-PV) on a Linux distribution you installed
-# yourself: the dxgkrnl kernel module (exposes the host GPU as /dev/dxg),
-# the App Sandbox agent (mounts the host's GPU driver libraries and lets
-# App Sandbox shut the VM down), and Mesa's D3D12 driver for OpenGL and
-# Vulkan. Run it from the App Sandbox Tools disc:
+# Sets up a Linux distribution you installed yourself:
+#   - the App Sandbox agent (mounts the host's GPU driver libraries, lets
+#     App Sandbox shut the VM down),
+#   - the App Sandbox window: the asb_drm virtual screen plus the display,
+#     input, sound and clipboard services, so the VM opens in the App
+#     Sandbox window with its title-bar options (match window size, full
+#     screen, sound, shared clipboard),
+#   - GPU acceleration (GPU-PV): the dxgkrnl kernel module (exposes the host
+#     GPU as /dev/dxg) and Mesa's D3D12 driver for OpenGL and Vulkan.
+# Run it from the App Sandbox Tools disc:
 #
 #     sudo bash /path/to/the/disc/install.sh
 #
@@ -46,7 +51,7 @@ echo "Distribution: ${PRETTY_NAME:-unknown}"
 # ---------------------------------------------------------------------------
 # 1. Build tools, kernel headers and Mesa
 # ---------------------------------------------------------------------------
-step "1/6 Installing build tools, kernel headers and Mesa"
+step "1/7 Installing build tools, kernel headers and Mesa"
 
 # Try optional packages one by one, so a name a distro doesn't have only
 # costs that package.
@@ -67,14 +72,16 @@ if command -v apt-get >/dev/null 2>&1; then
         || apt-get install -y linux-headers-amd64 \
         || apt-get install -y linux-headers-generic \
         || warn "Could not install kernel headers for $KVER."
-    try_each "apt-get install -y" libgl1-mesa-dri mesa-vulkan-drivers mesa-utils vulkan-tools zstd
+    try_each "apt-get install -y" libgl1-mesa-dri mesa-vulkan-drivers mesa-utils vulkan-tools zstd \
+        patch libasound2-dev libxcb1-dev libxcb-xfixes0-dev directx-headers-dev x11-xserver-utils
 elif command -v dnf >/dev/null 2>&1; then
     PM=dnf
     dnf install -y gcc make dkms pkgconf-pkg-config libdrm-devel systemd-devel elfutils-libelf-devel \
         || die "Could not install the build tools with dnf."
     dnf install -y "kernel-devel-$KVER" || dnf install -y kernel-devel \
         || warn "Could not install kernel headers for $KVER."
-    try_each "dnf install -y" mesa-dri-drivers mesa-vulkan-drivers glx-utils vulkan-tools zstd
+    try_each "dnf install -y" mesa-dri-drivers mesa-vulkan-drivers glx-utils vulkan-tools zstd \
+        patch alsa-lib-devel libxcb-devel 'pkgconfig(DirectX-Headers)' xrandr
 elif command -v pacman >/dev/null 2>&1; then
     PM=pacman
     pkgbase=$(cat "/usr/lib/modules/$KVER/pkgbase" 2>/dev/null || echo linux)
@@ -82,14 +89,16 @@ elif command -v pacman >/dev/null 2>&1; then
         || die "Could not install the build tools with pacman."
     pacman -S --needed --noconfirm "${pkgbase}-headers" \
         || warn "Could not install ${pkgbase}-headers."
-    try_each "pacman -S --needed --noconfirm" mesa vulkan-dzn mesa-utils vulkan-tools zstd
+    try_each "pacman -S --needed --noconfirm" mesa vulkan-dzn mesa-utils vulkan-tools zstd \
+        patch alsa-lib libxcb directx-headers xorg-xrandr
 elif command -v zypper >/dev/null 2>&1; then
     PM=zypper
     zypper -n refresh || true
     zypper -n install gcc make dkms pkg-config libdrm-devel systemd-devel \
         || die "Could not install the build tools with zypper."
     zypper -n install kernel-default-devel || warn "Could not install kernel headers."
-    try_each "zypper -n install" Mesa-dri Mesa-vulkan-device-select Mesa-demo-x vulkan-tools zstd
+    try_each "zypper -n install" Mesa-dri Mesa-vulkan-device-select Mesa-demo-x vulkan-tools zstd \
+        patch alsa-devel libxcb-devel 'pkgconfig(DirectX-Headers)' xrandr
 else
     die "No supported package manager found (apt, dnf, pacman or zypper)."
 fi
@@ -102,33 +111,51 @@ fi
 # ---------------------------------------------------------------------------
 # 2. Copy the sources off the read-only disc
 # ---------------------------------------------------------------------------
-step "2/6 Copying App Sandbox sources"
+step "2/7 Copying App Sandbox sources"
 mkdir -p "$DEST"
-for d in agent-src dxgkrnl-src wsl-deps systemd; do
+for d in agent-src dxgkrnl-src asb_drm-src wsl-deps systemd; do
     rm -rf "${DEST:?}/$d"
     [ -d "$DISC/$d" ] && cp -r "$DISC/$d" "$DEST/" && echo "  $DEST/$d"
 done
 chmod -R u+w "$DEST"
 
-# ---------------------------------------------------------------------------
-# 3. dxgkrnl kernel module (DKMS, so it rebuilds on kernel updates)
-# ---------------------------------------------------------------------------
-step "3/6 Building the GPU kernel module (dxgkrnl)"
-ver=$(awk -F= '/^PACKAGE_VERSION=/{gsub(/"/,"",$2); print $2}' "$DEST/dxgkrnl-src/dkms.conf" 2>/dev/null)
-[ -n "$ver" ] || ver=1.0.0
-dkms remove -m dxgkrnl -v "$ver" --all >/dev/null 2>&1 || true
-rm -rf "/usr/src/dxgkrnl-$ver"
-cp -r "$DEST/dxgkrnl-src" "/usr/src/dxgkrnl-$ver"
-dkms add -m dxgkrnl -v "$ver" || die "dkms add failed."
-if ! dkms build -m dxgkrnl -v "$ver" -k "$KVER"; then
-    for f in $(find /var/lib/dkms -path '*dxgkrnl*' -name make.log 2>/dev/null); do
-        echo "---- $f (last 40 lines) ----"; tail -40 "$f"
-    done
-    die "The dxgkrnl module did not build for kernel $KVER. This kernel may be newer than the module supports."
+# Agent fix for desktops other than GNOME: find X11 sessions (LightDM,
+# SDDM, GDM on Xorg) so the shared clipboard and the "screen ready" signal
+# work there too.
+if [ -f "$DISC/agent-x11-session.patch" ]; then
+    if (cd "$DEST/agent-src" && patch -p1 -N -s < "$DISC/agent-x11-session.patch"); then
+        echo "  Applied agent-x11-session.patch"
+    else
+        warn "Could not apply agent-x11-session.patch; the App Sandbox window may only open on GNOME."
+    fi
 fi
-dkms install -m dxgkrnl -v "$ver" -k "$KVER" --force 2>/dev/null \
-    || dkms install -m dxgkrnl -v "$ver" -k "$KVER" \
-    || die "dkms install failed."
+
+# Build and install a kernel module with DKMS, so it rebuilds on kernel
+# updates. Returns non-zero (after printing the build log) on failure.
+dkms_module() {
+    local name=$1 src=$2 ver
+    ver=$(awk -F= '/^PACKAGE_VERSION=/{gsub(/"/,"",$2); print $2}' "$src/dkms.conf" 2>/dev/null)
+    [ -n "$ver" ] || ver=1.0.0
+    dkms remove -m "$name" -v "$ver" --all >/dev/null 2>&1 || true
+    rm -rf "/usr/src/$name-$ver"
+    cp -r "$src" "/usr/src/$name-$ver"
+    dkms add -m "$name" -v "$ver" || return 1
+    if ! dkms build -m "$name" -v "$ver" -k "$KVER"; then
+        for f in $(find /var/lib/dkms -path "*$name*" -name make.log 2>/dev/null); do
+            echo "---- $f (last 40 lines) ----"; tail -40 "$f"
+        done
+        return 1
+    fi
+    dkms install -m "$name" -v "$ver" -k "$KVER" --force 2>/dev/null \
+        || dkms install -m "$name" -v "$ver" -k "$KVER"
+}
+
+# ---------------------------------------------------------------------------
+# 3. dxgkrnl kernel module
+# ---------------------------------------------------------------------------
+step "3/7 Building the GPU kernel module (dxgkrnl)"
+dkms_module dxgkrnl "$DEST/dxgkrnl-src" \
+    || die "The dxgkrnl module did not build for kernel $KVER. This kernel may be newer than the module supports."
 echo dxgkrnl > /etc/modules-load.d/dxgkrnl.conf
 printf 'hv_sock\n' > /etc/modules-load.d/appsandbox-vsock.conf
 depmod -a "$KVER"
@@ -138,7 +165,7 @@ modprobe dxgkrnl || warn "dxgkrnl did not load now; it will load after a reboot.
 # ---------------------------------------------------------------------------
 # 4. App Sandbox agent (host GPU driver files, shutdown from App Sandbox)
 # ---------------------------------------------------------------------------
-step "4/6 Building the App Sandbox agent"
+step "4/7 Building the App Sandbox agent"
 ( cd "$DEST/agent-src" && make appsandbox-agent ) || die "The App Sandbox agent did not build."
 install -m 0755 "$DEST/agent-src/appsandbox-agent" /usr/local/bin/appsandbox-agent
 install -m 0644 "$DEST/systemd/appsandbox-agent.service" /etc/systemd/system/appsandbox-agent.service
@@ -149,7 +176,7 @@ systemctl restart appsandbox-agent.service || warn "The agent did not start."
 # ---------------------------------------------------------------------------
 # 5. Microsoft D3D12 libraries + Mesa D3D12 driver
 # ---------------------------------------------------------------------------
-step "5/6 Setting up OpenGL and Vulkan on the host GPU"
+step "5/7 Setting up OpenGL and Vulkan on the host GPU"
 if [ -d "$DEST/wsl-deps" ]; then
     echo "$DEST/wsl-deps" > /etc/ld.so.conf.d/appsandbox-wsl-deps.conf
 fi
@@ -198,39 +225,110 @@ chmod 0755 /usr/local/bin/appsandbox-gpu
 echo "  Installed /usr/local/bin/appsandbox-gpu"
 [ -n "$DZN_ICD" ] || warn "No Mesa Vulkan D3D12 (dzn) driver was found; Vulkan apps will not use the host GPU."
 
-# Display fix: with a GPU partition attached, the VM's Hyper-V display comes
-# up as /dev/dri/card1 instead of card0, and Xorg (LightDM, Cinnamon, MATE,
-# Xfce) then fails with "Cannot run in framebuffer mode". Before the display
-# manager starts on each boot, point Xorg at whichever card the Hyper-V
-# display driver owns, or remove the setting when it is card0 anyway.
+# ---------------------------------------------------------------------------
+# 6. App Sandbox window: virtual screen, input, sound and clipboard
+# ---------------------------------------------------------------------------
+step "6/7 Setting up the App Sandbox window (screen, input, sound, clipboard)"
+
+# asb_drm is App Sandbox's virtual screen: the App Sandbox window shows it
+# and resizes it to fit. Unlike App Sandbox's own Ubuntu VMs, the Hyper-V
+# screen (hyperv_drm) is kept, so the basic window still shows boot
+# messages and the desktop falls back to it if asb_drm ever fails to load.
+ASB_DRM_OK=0
+if [ -d "$DEST/asb_drm-src" ]; then
+    if dkms_module asb_drm "$DEST/asb_drm-src"; then
+        ASB_DRM_OK=1
+        echo asb_drm > /etc/modules-load.d/asb_drm.conf
+        printf 'options asb_drm width=1920 height=1080 refresh=60\n' > /etc/modprobe.d/asb_drm.conf
+        echo "  Installed asb_drm (loads at the next boot)"
+    else
+        rm -f /etc/modules-load.d/asb_drm.conf
+        warn "The asb_drm screen module did not build for kernel $KVER. The App Sandbox window will show the Hyper-V screen, without resizing."
+    fi
+else
+    warn "asb_drm-src is not on the Tools disc; the App Sandbox window cannot resize the screen."
+fi
+echo snd-aloop > /etc/modules-load.d/snd-aloop.conf
+depmod -a "$KVER"
+modprobe snd-aloop 2>/dev/null || warn "snd-aloop did not load; sound from the VM will not reach Windows."
+
+# Display (screen capture), input (keyboard and mouse), audio and clipboard
+# services. The agent starts the clipboard service itself, inside the
+# logged-in user's session.
+for b in appsandbox-display appsandbox-input appsandbox-audio appsandbox-clipboard; do
+    if (cd "$DEST/agent-src" && make "$b"); then
+        install -m 0755 "$DEST/agent-src/$b" "/usr/local/bin/$b"
+        echo "  Installed /usr/local/bin/$b"
+    else
+        warn "$b did not build; see the log above."
+    fi
+done
+for svc in display input audio; do
+    if [ -x "/usr/local/bin/appsandbox-$svc" ] && [ -f "$DEST/systemd/appsandbox-$svc.service" ]; then
+        install -m 0644 "$DEST/systemd/appsandbox-$svc.service" /etc/systemd/system/
+        systemctl enable "appsandbox-$svc.service" >/dev/null 2>&1 \
+            && echo "  Enabled appsandbox-$svc.service" \
+            || warn "Could not enable appsandbox-$svc.service."
+    fi
+done
+
+# Choose the screen the desktop draws on, before the login screen starts on
+# each boot: the App Sandbox screen when it is there, else the Hyper-V one.
+# Also fixes Xorg (LightDM, Cinnamon, MATE, Xfce) failing with "Cannot run
+# in framebuffer mode" when a GPU partition moves the Hyper-V screen to card1.
 cat > /usr/local/sbin/appsandbox-display-card <<'CARD_EOF'
 #!/bin/sh
-# Point Xorg at the Hyper-V display's DRM card (App Sandbox Other OS VMs).
+# Pick the screen the desktop uses (App Sandbox Other OS VMs).
 CONF=/etc/X11/xorg.conf.d/10-appsandbox.conf
+RULE=/run/udev/rules.d/71-appsandbox-display.rules
 udevadm settle -t 5 2>/dev/null
-card=
-for i in 1 2 3 4 5 6 7 8 9 10; do
+asb=
+hv=
+tries=12
+while [ "$tries" -gt 0 ]; do
     for c in /sys/class/drm/card[0-9]*; do
+        case "$(basename "$c")" in *-*) continue ;; esac
         [ -e "$c/device/driver" ] || continue
         case "$(basename "$(readlink -f "$c/device/driver")")" in
-            hyperv_drm|hyperv_fb) card=$(basename "$c"); break ;;
+            asb_drm) asb=$(basename "$c") ;;
+            hyperv_drm|hyperv_fb) hv=$(basename "$c") ;;
         esac
     done
-    [ -n "$card" ] && break
+    [ -n "$asb" ] && break
+    # Wait for asb_drm only when it is installed.
+    modinfo asb_drm >/dev/null 2>&1 || break
+    tries=$((tries - 1))
     sleep 0.5
 done
-if [ -n "$card" ] && [ "$card" != card0 ]; then
+if [ -n "$asb" ]; then
+    card=$asb
+elif [ -n "$hv" ] && [ "$hv" != card0 ]; then
+    card=$hv
+else
+    card=
+fi
+if [ -n "$card" ]; then
     mkdir -p /etc/X11/xorg.conf.d
-    printf 'Section "Device"\n    Identifier "appsandbox-hyperv"\n    Driver "modesetting"\n    Option "kmsdev" "/dev/dri/%s"\nEndSection\n' "$card" > "$CONF"
+    printf 'Section "ServerFlags"\n    Option "AutoAddGPU" "false"\n    Option "AutoBindGPU" "false"\nEndSection\n\nSection "Device"\n    Identifier "appsandbox"\n    Driver "modesetting"\n    Option "kmsdev" "/dev/dri/%s"\nEndSection\n' "$card" > "$CONF"
 else
     rm -f "$CONF"
+fi
+# GNOME on Wayland: hide the Hyper-V screen so it is not a second monitor.
+if [ -n "$asb" ] && [ -n "$hv" ]; then
+    mkdir -p /run/udev/rules.d
+    echo 'SUBSYSTEM=="drm", KERNEL=="card*", DRIVERS=="hyperv_drm", TAG+="mutter-device-ignore"' > "$RULE"
+    udevadm control --reload 2>/dev/null
+    udevadm trigger --action=change "/sys/class/drm/$hv" 2>/dev/null
+    udevadm settle -t 5 2>/dev/null
+else
+    rm -f "$RULE"
 fi
 exit 0
 CARD_EOF
 chmod 0755 /usr/local/sbin/appsandbox-display-card
 cat > /etc/systemd/system/appsandbox-display-card.service <<'CARD_EOF'
 [Unit]
-Description=Point Xorg at the Hyper-V display card (App Sandbox)
+Description=Choose the screen the desktop uses (App Sandbox)
 After=systemd-udev-settle.service systemd-modules-load.service
 Before=display-manager.service
 
@@ -243,13 +341,48 @@ WantedBy=graphical.target
 CARD_EOF
 systemctl daemon-reload
 systemctl enable appsandbox-display-card.service
-/usr/local/sbin/appsandbox-display-card
-echo "  Installed appsandbox-display-card (keeps the login screen working with a GPU attached)"
+echo "  Installed appsandbox-display-card"
+
+# X11 desktops do not follow a screen size change on their own (GNOME on
+# Wayland does): this helper applies the size the App Sandbox window asks for.
+cat > /usr/local/bin/appsandbox-x11-resize <<'RESIZE_EOF'
+#!/bin/sh
+# Follow the App Sandbox window's size on X11 desktops.
+[ -n "$DISPLAY" ] && [ -z "$WAYLAND_DISPLAY" ] || exit 0
+command -v xrandr >/dev/null 2>&1 || exit 0
+grep -qs '^DRIVER=asb_drm' /sys/class/drm/card*/device/uevent || exit 0
+apply() {
+    out=$(xrandr --query 2>/dev/null | awk '$2 == "connected" { print $1; exit }')
+    [ -n "$out" ] && xrandr --output "$out" --auto 2>/dev/null
+}
+apply
+while :; do
+    if command -v udevadm >/dev/null 2>&1; then
+        udevadm monitor --udev --subsystem-match=drm 2>/dev/null | while read -r line; do
+            case "$line" in *change*) sleep 0.2; apply ;; esac
+        done
+    fi
+    sleep 2
+    apply
+done
+RESIZE_EOF
+chmod 0755 /usr/local/bin/appsandbox-x11-resize
+mkdir -p /etc/xdg/autostart
+cat > /etc/xdg/autostart/appsandbox-x11-resize.desktop <<'RESIZE_EOF'
+[Desktop Entry]
+Type=Application
+Name=App Sandbox window size
+Comment=Fits the screen to the App Sandbox window
+Exec=/usr/local/bin/appsandbox-x11-resize
+NoDisplay=true
+X-GNOME-Autostart-enabled=true
+RESIZE_EOF
+echo "  Installed appsandbox-x11-resize (fits X11 desktops to the window)"
 
 # ---------------------------------------------------------------------------
-# 6. Check
+# 7. Check
 # ---------------------------------------------------------------------------
-step "6/6 Checking"
+step "7/7 Checking"
 for i in $(seq 1 20); do
     [ -e /run/appsandbox/gpu-ready ] && break
     sleep 1
@@ -258,6 +391,11 @@ ok() { if eval "$2"; then echo "  [OK]      $1"; else echo "  [MISSING] $1"; fi;
 ok "dxgkrnl module loaded"            "lsmod | grep -q '^dxgkrnl'"
 ok "/dev/dxg (VM has a GPU)"          "[ -e /dev/dxg ]"
 ok "App Sandbox agent running"        "systemctl is-active --quiet appsandbox-agent.service"
+ok "asb_drm screen module installed"  "modinfo asb_drm >/dev/null 2>&1"
+ok "App Sandbox display service"      "[ -x /usr/local/bin/appsandbox-display ]"
+ok "App Sandbox input service"        "[ -x /usr/local/bin/appsandbox-input ]"
+ok "App Sandbox sound service"        "[ -x /usr/local/bin/appsandbox-audio ]"
+ok "App Sandbox clipboard service"    "[ -x /usr/local/bin/appsandbox-clipboard ]"
 ok "Host GPU libraries mounted"       "[ -e /usr/lib/wsl/lib/libd3d12.so ] || [ -e /usr/lib/wsl/lib/libdxcore.so ]"
 if [ -e /dev/dxg ] && command -v glxinfo >/dev/null 2>&1 && [ -n "$DISPLAY$WAYLAND_DISPLAY" ]; then
     echo "  OpenGL renderer: $(/usr/local/bin/appsandbox-gpu glxinfo -B 2>/dev/null | grep -m1 'renderer string' | cut -d: -f2-)"
@@ -273,7 +411,9 @@ fi
 cat <<'EOF'
 
 Next steps:
-  1. Restart the VM (from inside it).
+  1. Restart the VM (from inside it). After you log in, App Sandbox
+     switches to its own window: right-click its title bar for match
+     window size, full screen, sound and keyboard shortcut options.
   2. Start apps on the host GPU with:   appsandbox-gpu <program>
      For example:  appsandbox-gpu glxinfo -B   (should name your GPU, via D3D12)
      Steam: set a game's launch options to:  appsandbox-gpu %command%
