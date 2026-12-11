@@ -104,8 +104,20 @@ static const struct drm_driver asb_drm_driver = {
  * mode_config — top-level limits and atomic-helper callbacks
  * -------------------------------------------------------------------------- */
 
+#ifdef ASB_FB_CREATE_NO_INFO
+static struct drm_framebuffer *asb_fb_create_compat(struct drm_device *drm,
+						   struct drm_file *file,
+						   const struct drm_mode_fb_cmd2 *cmd)
+{
+	return asb_fb_create(drm, file, NULL, cmd);
+}
+#define ASB_FB_CREATE asb_fb_create_compat
+#else
+#define ASB_FB_CREATE asb_fb_create
+#endif
+
 static const struct drm_mode_config_funcs asb_mode_config_funcs = {
-	.fb_create     = asb_fb_create,
+	.fb_create     = ASB_FB_CREATE,
 	.atomic_check  = drm_atomic_helper_check,
 	.atomic_commit = drm_atomic_helper_commit,
 };

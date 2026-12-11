@@ -120,6 +120,13 @@ void asb_gpu_postclose(struct drm_device *drm, struct drm_file *file);
 void asb_gpu_update(struct asb_device *asb, struct drm_framebuffer *fb,
                     const struct drm_connector_state *connector);
 void asb_gpu_fini(struct asb_device *asb);
+#ifdef ASB_MODE_VALID_NONCONST
+#define ASB_MODE_VALID_CONST
+#else
+#define ASB_MODE_VALID_CONST const
+#endif
+
+/* info may be NULL on kernels whose .fb_create has no format argument. */
 struct drm_framebuffer *asb_fb_create(struct drm_device *drm,
 				    struct drm_file *file,
 				    const struct drm_format_info *info,

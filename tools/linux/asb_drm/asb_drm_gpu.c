@@ -330,16 +330,24 @@ static unsigned int asb_gpu_format_cpp(u32 format)
 	case DRM_FORMAT_ABGR2101010:
 	case DRM_FORMAT_XBGR2101010:
 	case DRM_FORMAT_GR1616:
+#ifdef DRM_FORMAT_GR1616F
 	case DRM_FORMAT_GR1616F:
+#endif
+#ifdef DRM_FORMAT_R32F
 	case DRM_FORMAT_R32F:
+#endif
 		return 4;
 	case DRM_FORMAT_ABGR16161616:
 	case DRM_FORMAT_XBGR16161616:
 	case DRM_FORMAT_ABGR16161616F:
 	case DRM_FORMAT_XBGR16161616F:
+#ifdef DRM_FORMAT_GR3232F
 	case DRM_FORMAT_GR3232F:
+#endif
 		return 8;
+#ifdef DRM_FORMAT_ABGR32323232F
 	case DRM_FORMAT_ABGR32323232F:
+#endif
 		return 16;
 	case DRM_FORMAT_RGB565:
 	case DRM_FORMAT_ARGB1555:
@@ -349,7 +357,9 @@ static unsigned int asb_gpu_format_cpp(u32 format)
 	case DRM_FORMAT_RGBA4444:
 	case DRM_FORMAT_GR88:
 	case DRM_FORMAT_R16:
+#ifdef DRM_FORMAT_R16F
 	case DRM_FORMAT_R16F:
+#endif
 		return 2;
 	case DRM_FORMAT_R8:
 		return 1;
@@ -489,7 +499,11 @@ struct drm_framebuffer *asb_fb_create(struct drm_device *drm,
 	bool has_modifier = cmd->flags & DRM_MODE_FB_MODIFIERS;
 	u64 modifier = has_modifier ? cmd->modifier[0] : DRM_FORMAT_MOD_INVALID;
 
+#ifdef ASB_FB_CREATE_NO_INFO
+	fb = drm_gem_fb_create(drm, file, cmd);
+#else
 	fb = drm_gem_fb_create(drm, file, info, cmd);
+#endif
 	if (IS_ERR(fb))
 		return fb;
 	obj = drm_gem_fb_get_obj(fb, 0);

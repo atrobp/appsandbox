@@ -129,6 +129,14 @@ if [ -f "$DISC/agent-x11-session.patch" ]; then
         warn "Could not apply agent-x11-session.patch; the App Sandbox window may only open on GNOME."
     fi
 fi
+# asb_drm fix for kernels up to 6.14 (Linux Mint 22, Ubuntu 24.04 HWE).
+if [ -f "$DISC/asb_drm-compat.patch" ] && [ -d "$DEST/asb_drm-src" ]; then
+    if (cd "$DEST/asb_drm-src" && patch -p1 -N -s < "$DISC/asb_drm-compat.patch"); then
+        echo "  Applied asb_drm-compat.patch"
+    else
+        warn "Could not apply asb_drm-compat.patch; asb_drm may not build on kernels before 6.15."
+    fi
+fi
 
 # Build and install a kernel module with DKMS, so it rebuilds on kernel
 # updates. Returns non-zero (after printing the build log) on failure.

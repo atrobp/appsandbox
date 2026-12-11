@@ -229,7 +229,7 @@ static int asb_connector_get_modes(struct drm_connector *connector)
 }
 
 static enum drm_mode_status asb_connector_mode_valid(struct drm_connector *connector,
-                                                      const struct drm_display_mode *mode)
+                                                      ASB_MODE_VALID_CONST struct drm_display_mode *mode)
 {
 	struct asb_device *asb = to_asb(connector->dev);
 	u32 flags, width, height;
