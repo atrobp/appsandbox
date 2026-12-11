@@ -2680,6 +2680,83 @@ static void guest_tools_iso_path(wchar_t *out, size_t len)
                dir, ASB_LINUX_CLIENT_TAG, ASB_OTHER_TOOLS_REV);
 }
 
+/* Run iso-patch.exe with its output appended to log_path. On failure, copy
+   its ERROR lines (or its last lines) into the App Sandbox log, so a failed
+   download says why. */
+static int guest_tools_run(const wchar_t *args, const wchar_t *log_path)
+{
+    wchar_t exe_dir[MAX_PATH], cmdline[2048];
+    STARTUPINFOW si = { sizeof(si) };
+    PROCESS_INFORMATION pi = { 0 };
+    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
+    HANDLE out;
+    DWORD ec = 1;
+
+    GetModuleFileNameW(g_dll_module, exe_dir, MAX_PATH);
+    { wchar_t *sl = wcsrchr(exe_dir, L'\\'); if (sl) *sl = L'\0'; }
+    swprintf_s(cmdline, 2048, L"\"%s\\iso-patch.exe\" %s", exe_dir, args);
+
+    out = CreateFileW(log_path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                      &sa, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (out == INVALID_HANDLE_VALUE) return spawn_iso_patch_prefetch(args);
+    si.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
+    si.wShowWindow = SW_HIDE;
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdOutput = out;
+    si.hStdError = out;
+    if (!CreateProcessW(NULL, cmdline, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
+        asb_log(L"Tools disc: could not run %s (%lu).", cmdline, GetLastError());
+        CloseHandle(out);
+        return -1;
+    }
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    GetExitCodeProcess(pi.hProcess, &ec);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    CloseHandle(out);
+
+    if (ec != 0) {
+        FILE *f = NULL;
+        if (_wfopen_s(&f, log_path, L"rb") == 0 && f) {
+            /* iso-patch writes UTF-16 or ANSI depending on the CRT mode; read
+               bytes and keep printable ASCII, which covers its messages. */
+            static char buf[65536];
+            size_t n, i, j = 0;
+            long size;
+            char line[512], tail[4][512];
+            int errors = 0, tails = 0;
+            fseek(f, 0, SEEK_END);
+            size = ftell(f);
+            fseek(f, size > (long)sizeof(buf) ? size - (long)sizeof(buf) : 0, SEEK_SET);
+            n = fread(buf, 1, sizeof(buf), f);
+            fclose(f);
+            for (i = 0; i <= n; i++) {
+                char c = i < n ? buf[i] : '\n';
+                if (c == '\n' || c == '\r') {
+                    line[j] = 0;
+                    if (j) {
+                        if (strstr(line, "ERROR") || strstr(line, "failed") || strstr(line, "HTTP")) {
+                            asb_log(L"Tools disc: %S", line);
+                            errors++;
+                        }
+                        strcpy_s(tail[tails % 4], 512, line);
+                        tails++;
+                    }
+                    j = 0;
+                } else if (c >= 32 && c < 127 && j < sizeof(line) - 1) {
+                    line[j++] = c;
+                }
+            }
+            if (!errors) {
+                int k = tails > 4 ? tails - 4 : 0;
+                for (; k < tails; k++) asb_log(L"Tools disc: %S", tail[k % 4]);
+            }
+        }
+        asb_log(L"Tools disc: full output in %s", log_path);
+    }
+    return ec == 0 ? 0 : -1;
+}
+
 static BOOL copy_dir_files(const wchar_t *src_dir, const wchar_t *dst_dir)
 {
     WIN32_FIND_DATAW fd;
@@ -2703,6 +2780,7 @@ static DWORD WINAPI guest_tools_build_thread(LPVOID param)
 {
     wchar_t iso[MAX_PATH], dir[MAX_PATH], staging[MAX_PATH], tmp_iso[MAX_PATH];
     wchar_t exe_dir[MAX_PATH], res[MAX_PATH], wsl_out[MAX_PATH], args_buf[2048];
+    wchar_t cache[MAX_PATH], log_path[MAX_PATH];
     wchar_t *slash;
     UINT64 ids[ASB_MAX_VMS];
     int i, n_ids = 0;
@@ -2722,13 +2800,20 @@ static DWORD WINAPI guest_tools_build_thread(LPVOID param)
         goto done;
     }
 
-    asb_log(L"Tools disc: downloading the Linux guest sources (for GPU support in Other OS VMs)...");
+    /* Downloads are cached in the data folder, so updating App Sandbox (a new
+       program folder) does not download them again. */
+    swprintf_s(cache, MAX_PATH, L"%s\\cache", dir);
+    CreateDirectoryW(cache, NULL);
+    swprintf_s(log_path, MAX_PATH, L"%s\\build.log", dir);
+    DeleteFileW(log_path);
+
+    asb_log(L"Tools disc: downloading the Linux guest sources (for Other OS VMs)...");
     swprintf_s(args_buf, 2048,
         L"--prefetch-repo --tag \"" ASB_LINUX_CLIENT_TAG
         L"\" --mesa-tag \"" ASB_LINUX_MESA_TAG
-        L"\" --dxgkrnl-tag \"" ASB_LINUX_DXGKRNL_TAG L"\" --out-dir \"%s\"",
-        staging);
-    if (spawn_iso_patch_prefetch(args_buf) != 0) {
+        L"\" --dxgkrnl-tag \"" ASB_LINUX_DXGKRNL_TAG L"\" --cache-dir \"%s\" --out-dir \"%s\"",
+        cache, staging);
+    if (guest_tools_run(args_buf, log_path) != 0) {
         asb_log(L"Tools disc: download failed. Other OS VMs will start without it; "
                 L"it is retried on the next start.");
         remove_dir_recursive(staging);
@@ -2736,7 +2821,7 @@ static DWORD WINAPI guest_tools_build_thread(LPVOID param)
     }
     swprintf_s(wsl_out, MAX_PATH, L"%s\\wsl-deps", staging);
     swprintf_s(args_buf, 2048, L"--prefetch-wsl-deps --out-dir \"%s\"", wsl_out);
-    if (spawn_iso_patch_prefetch(args_buf) != 0)
+    if (guest_tools_run(args_buf, log_path) != 0)
         asb_log(L"Tools disc: Microsoft D3D12 libraries were not downloaded; the guest "
                 L"uses the host's copies instead.");
 
