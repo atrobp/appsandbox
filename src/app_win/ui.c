@@ -546,6 +546,71 @@ static int CALLBACK disk_folder_browse_callback(HWND hwnd, UINT message, LPARAM 
     return 0;
 }
 
+/* ---- Named setups (data folders), see backend_win/data_dir.h ---- */
+
+static void send_setups(const wchar_t *error)
+{
+    static wchar_t buf[65536];
+    AsbSetup list[ASB_MAX_SETUPS];
+    int count = asb_setups_list(list, ASB_MAX_SETUPS);
+    int active = asb_setups_active(list, count), i;
+    JsonBuilder jb;
+
+    jb_init(&jb, buf, ARRAYSIZE(buf));
+    jb_object_begin(&jb);
+    jb_string(&jb, L"type", L"setups");
+    if (error) jb_string(&jb, L"error", error);
+    jb_array_begin(&jb, L"items");
+    for (i = 0; i < count; i++) {
+        int vm_count = 0, template_count = 0;
+        wchar_t names[400];
+        asb_setup_summary(list[i].path, &vm_count, &template_count, names, ARRAYSIZE(names));
+        if (i) jb_append(&jb, L",");
+        jb_object_begin(&jb);
+        jb_string(&jb, L"name", list[i].name);
+        jb_string(&jb, L"path", list[i].path);
+        jb_int(&jb, L"vmCount", vm_count);
+        jb_int(&jb, L"templateCount", template_count);
+        jb_string(&jb, L"vmNames", names);
+        jb_bool(&jb, L"active", i == active);
+        jb_bool(&jb, L"exists", GetFileAttributesW(list[i].path) != INVALID_FILE_ATTRIBUTES);
+        jb_object_end(&jb);
+    }
+    jb_array_end(&jb);
+    jb_object_end(&jb);
+    webview2_post(buf);
+}
+
+/* Switch to a setup: only with every VM stopped, then restart the app so the
+   core reloads everything from the other folder. Returns an error or NULL. */
+static const wchar_t *switch_setup(const wchar_t *name)
+{
+    AsbSetup list[ASB_MAX_SETUPS];
+    int count = asb_setups_list(list, ASB_MAX_SETUPS), idx = -1, i;
+    const wchar_t *error;
+
+    for (i = 0; i < count; i++)
+        if (_wcsicmp(list[i].name, name) == 0) idx = i;
+    if (idx < 0) return L"That setup no longer exists.";
+    if (idx == asb_setups_active(list, count)) return NULL;
+    for (i = 0; i < asb_vm_count(); i++) {
+        VmInstance *v = asb_vm_instance(asb_vm_get(i));
+        if (v && (v->running || v->starting || v->building_vhdx))
+            return L"Stop all VMs, and wait for any VM that is still being built, before switching setups.";
+    }
+    error = asb_data_dir_validate(list[idx].path);
+    if (error) return error;
+    if (asb_data_dir_store(list[idx].path) != ERROR_SUCCESS)
+        return L"Could not save the setting to the registry.";
+    if (!asb_relaunch_after_exit())
+        ui_log(L"Switched setup to \"%s\". Start App Sandbox again to load it.", list[idx].name);
+    else
+        ui_log(L"Switching to setup \"%s\" - App Sandbox is restarting...", list[idx].name);
+    /* Close after this message handler returns. */
+    PostMessageW(g_hwnd_main, WM_CLOSE, 0, 0);
+    return NULL;
+}
+
 static void send_full_state(void)
 {
     wchar_t buf[131072];
@@ -1469,6 +1534,39 @@ static void handle_webview2_message(const wchar_t *json)
             jb_object_begin(&jb);
             jb_string(&jb, L"type", L"browseResult");
             jb_string(&jb, L"path", file);
+            jb_object_end(&jb);
+            webview2_post(json_buf);
+        }
+    } else if (wcscmp(action, L"getSetups") == 0) {
+        send_setups(NULL);
+    } else if (wcscmp(action, L"switchSetup") == 0) {
+        wchar_t name[ASB_SETUP_NAME_MAX] = { 0 };
+        const wchar_t *error;
+        json_get_string(json, L"name", name, ARRAYSIZE(name));
+        error = switch_setup(name);
+        if (error) send_setups(error);
+    } else if (wcscmp(action, L"addSetup") == 0) {
+        wchar_t name[ASB_SETUP_NAME_MAX] = { 0 }, path[MAX_PATH] = { 0 };
+        BOOL switch_now = FALSE;
+        const wchar_t *error;
+        json_get_string(json, L"name", name, ARRAYSIZE(name));
+        json_get_string(json, L"path", path, ARRAYSIZE(path));
+        json_get_bool(json, L"switchNow", &switch_now);
+        error = asb_setup_add(name, path);
+        if (!error && switch_now) error = switch_setup(name);
+        send_setups(error);
+    } else if (wcscmp(action, L"removeSetup") == 0) {
+        wchar_t name[ASB_SETUP_NAME_MAX] = { 0 };
+        json_get_string(json, L"name", name, ARRAYSIZE(name));
+        send_setups(asb_setup_remove(name));
+    } else if (wcscmp(action, L"browseSetupFolder") == 0) {
+        wchar_t path[MAX_PATH] = { 0 }, json_buf[2048];
+        JsonBuilder jb;
+        if (asb_data_dir_pick(g_hwnd_main, NULL, path, MAX_PATH)) {
+            jb_init(&jb, json_buf, ARRAYSIZE(json_buf));
+            jb_object_begin(&jb);
+            jb_string(&jb, L"type", L"setupFolderResult");
+            jb_string(&jb, L"path", path);
             jb_object_end(&jb);
             webview2_post(json_buf);
         }

@@ -139,6 +139,8 @@ window.onHostMessage = function(msg) {
         case 'hostInfo':      updateHostInfo(msg); break;
         case 'browseResult':  onBrowseResult(msg.path); break;
         case 'browseUnattendResult': onBrowseUnattendResult(msg.path); break;
+        case 'setups':        onSetups(msg); break;
+        case 'setupFolderResult': document.getElementById('setup-new-path').value = msg.path || ''; break;
         case 'diskDirectoryBrowseResult': onDiskDirectoryBrowseResult(msg.path); break;
         case 'diskSpace':     onDiskSpace(msg); break;
         case 'vmEditResult':
@@ -176,7 +178,108 @@ if (hostBridge.isWebView2) {
 
 /* ---- Initial state ---- */
 
+/* ---- Setups (Windows host): named data folders ---- */
+
+let currentSetups = [];
+
+function requestSetups() {
+    if (!hostBridge.isMac) sendCmd('getSetups');
+}
+
+function describeSetup(s) {
+    if (!s.vmCount && !s.templateCount) return 'Empty \u2014 no VMs yet';
+    var text = s.vmCount + (s.vmCount === 1 ? ' VM' : ' VMs');
+    if (s.vmNames) text += ': ' + s.vmNames;
+    if (s.templateCount) text += ' \u00b7 ' + s.templateCount + (s.templateCount === 1 ? ' template' : ' templates');
+    return text;
+}
+
+function onSetups(msg) {
+    currentSetups = msg.items || [];
+    var active = currentSetups.find(function(s) { return s.active; });
+    document.getElementById('setup-name').textContent = active ? active.name : '?';
+    document.getElementById('setups-error').textContent = msg.error || '';
+
+    var list = document.getElementById('setups-list');
+    list.textContent = '';
+    currentSetups.forEach(function(s) {
+        var item = document.createElement('div');
+        item.className = 'setup-item' + (s.active ? ' active' : '');
+        var info = document.createElement('div');
+        info.className = 'setup-info';
+        var title = document.createElement('div');
+        title.className = 'setup-title';
+        title.textContent = s.name;
+        if (s.active) {
+            var badge = document.createElement('span');
+            badge.className = 'setup-badge';
+            badge.textContent = 'In use';
+            title.appendChild(badge);
+        }
+        var path = document.createElement('div');
+        path.className = 'setup-path';
+        path.textContent = s.path;
+        var contents = document.createElement('div');
+        contents.className = 'setup-contents' + (s.exists ? '' : ' setup-missing');
+        contents.textContent = s.exists ? describeSetup(s) : 'Folder not found (drive disconnected?)';
+        info.appendChild(title); info.appendChild(path); info.appendChild(contents);
+        item.appendChild(info);
+        if (!s.active) {
+            var sw = document.createElement('button');
+            sw.className = 'primary';
+            sw.textContent = 'Switch';
+            sw.onclick = function() { confirmSwitchSetup(s); };
+            var rm = document.createElement('button');
+            rm.textContent = 'Remove';
+            rm.title = 'Take it off this list (no files are deleted)';
+            rm.onclick = function() { sendCmd('removeSetup', { name: s.name }); };
+            item.appendChild(sw); item.appendChild(rm);
+        }
+        list.appendChild(item);
+    });
+}
+
+function confirmSwitchSetup(s) {
+    var running = vms.some(function(v) { return v.running || v.starting; });
+    if (running) {
+        document.getElementById('setups-error').textContent = 'Stop all VMs before switching setups.';
+        return;
+    }
+    showModal('Switch Setup',
+        'Switch to "' + s.name + '" (' + describeSetup(s) + ')? App Sandbox will restart.',
+        'Switch', { confirmClass: 'primary' }).then(function(confirmed) {
+        if (confirmed) sendCmd('switchSetup', { name: s.name });
+    });
+}
+
+function addSetup(switchNow) {
+    var name = document.getElementById('setup-new-name').value.trim();
+    var path = document.getElementById('setup-new-path').value.trim();
+    var err = document.getElementById('setups-error');
+    if (!name) { err.textContent = 'Give the setup a name.'; return; }
+    if (!path) { err.textContent = 'Choose a folder for the setup.'; return; }
+    if (switchNow && vms.some(function(v) { return v.running || v.starting; })) {
+        err.textContent = 'Stop all VMs before switching setups (or use Add).';
+        return;
+    }
+    err.textContent = '';
+    sendCmd('addSetup', { name: name, path: path, switchNow: !!switchNow });
+    document.getElementById('setup-new-name').value = '';
+    document.getElementById('setup-new-path').value = '';
+}
+
+function openSetupsModal() {
+    document.getElementById('setups-error').textContent = '';
+    document.getElementById('setups-overlay').classList.add('active');
+    requestSetups();
+}
+
+function closeSetupsModal() {
+    document.getElementById('setups-overlay').classList.remove('active');
+}
+
 function onFullState(msg) {
+    requestSetups();
     updateVmList(msg.vms || []);
     renderVmTable();
     revalidateVmName();

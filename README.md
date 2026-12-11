@@ -135,6 +135,13 @@ and whenever you start it with:
 AppSandbox.exe --choose-data-dir
 ```
 
+**Setups.** You can keep several data folders side by side, each with a name and its own VM
+list, for example "Working" and "Fresh". The **Setup** button next to **+ New Sandbox** shows
+the one in use and lists the others with what each holds ("3 VMs: Dev, Test, Gaming" or
+"Empty"). From there you can add a setup (an empty folder starts fresh), switch to another
+one (stop all VMs first; App Sandbox restarts), or remove one from the list, which never
+deletes files. The list is stored under `HKLM\SOFTWARE\AppSandbox\Setups`.
+
 The choice is stored in `HKLM\SOFTWARE\AppSandbox\DataDirectory`, which the headless
 daemon and the Python SDK also read. When you switch folders, App Sandbox offers to copy
 the VM list and SSH key. VM disks stay where they are.

@@ -104,6 +104,40 @@ static __inline LSTATUS asb_data_dir_store(const wchar_t *dir)
     return rc;
 }
 
+/* ---- Named setups (GUI only, src/app_win/data_dir.c) ----
+   A "setup" is a data folder with a name, e.g. "Working" -> C:\ProgramData\AppSandbox,
+   "Fresh" -> D:\AppSandbox-Fresh. The list lives in HKLM\SOFTWARE\AppSandbox\Setups
+   (value name = setup name, data = folder). Exactly one is active: the one whose
+   folder equals DataDirectory. Removing a setup only forgets it; no files are touched. */
+
+#define ASB_SETUPS_REG_KEY L"SOFTWARE\\AppSandbox\\Setups"
+#define ASB_MAX_SETUPS     32
+#define ASB_SETUP_NAME_MAX 64
+
+typedef struct {
+    wchar_t name[ASB_SETUP_NAME_MAX];
+    wchar_t path[MAX_PATH];
+} AsbSetup;
+
+/* All known setups, sorted by name. The active data folder is registered first
+   if it is missing ("Default" for %ProgramData%\AppSandbox, else the folder name). */
+int  asb_setups_list(AsbSetup *out, int max);
+/* Index of the active setup in a list from asb_setups_list, or -1. */
+int  asb_setups_active(const AsbSetup *list, int count);
+/* Add a setup. Returns NULL on success, else a message for the user. */
+const wchar_t *asb_setup_add(const wchar_t *name, const wchar_t *path);
+/* Forget a setup (never the active one). Returns NULL on success, else a message. */
+const wchar_t *asb_setup_remove(const wchar_t *name);
+/* What is in a data folder: VM and template counts plus "a, b, c" VM names. */
+void asb_setup_summary(const wchar_t *dir, int *vm_count, int *template_count,
+                       wchar_t *vm_names, size_t cch);
+/* NULL if the folder can hold App Sandbox data (creates it), else a message. */
+const wchar_t *asb_data_dir_validate(const wchar_t *dir);
+/* Folder picker. FALSE if cancelled. */
+BOOL asb_data_dir_pick(HWND owner, const wchar_t *initial, wchar_t *out, size_t cch);
+/* Relaunch AppSandbox.exe after this process exits (used after switching setups). */
+BOOL asb_relaunch_after_exit(void);
+
 /* GUI only (src/app_win/data_dir.c). Asks where to keep App Sandbox's data when
    no folder is configured, when the configured folder is gone, or always when
    force is TRUE (AppSandbox.exe --choose-data-dir). Returns FALSE if the user

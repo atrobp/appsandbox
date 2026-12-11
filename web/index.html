@@ -15,7 +15,10 @@
 <section id="vm-section">
     <div class="section-header">
         <h2>Sandboxes</h2>
-        <button id="btn-new-sandbox" class="primary" onclick="openCreateModal()">+ New Sandbox</button>
+        <div class="section-actions">
+            <button id="btn-setups" class="windows-host-only" onclick="openSetupsModal()" title="Each setup is its own data folder with its own VM list">Setup: <span id="setup-name">&hellip;</span></button>
+            <button id="btn-new-sandbox" class="primary" onclick="openCreateModal()">+ New Sandbox</button>
+        </div>
     </div>
     <div class="vm-table-wrap">
         <table id="vm-table">
@@ -177,6 +180,29 @@
             <button onclick="closeCreateModal()">Cancel</button>
             <button id="btn-create-template" class="templates-supported" disabled onclick="onCreateTemplate()">Build Template</button>
             <button id="btn-create" class="primary" disabled onclick="onCreateVm()">Create Sandbox</button>
+        </div>
+    </div>
+</div>
+
+<!-- Setups modal (Windows host): named data folders, switch between them -->
+<div class="modal-overlay" id="setups-overlay">
+    <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="setups-title">
+        <h3 id="setups-title">Setups</h3>
+        <p class="setups-help">Each setup is its own data folder with its own VM list. Switching restarts App Sandbox, so stop all VMs first. Removing a setup only takes it off this list; no files are deleted.</p>
+        <div id="setups-list" class="setups-list"></div>
+        <h4 class="setups-subtitle">Add a setup</h4>
+        <div class="setup-add-row">
+            <input type="text" id="setup-new-name" placeholder="Name, e.g. Fresh" maxlength="63" autocorrect="off" autocapitalize="off" spellcheck="false">
+            <input type="text" id="setup-new-path" placeholder="Folder (an empty one starts fresh)" autocorrect="off" autocapitalize="off" spellcheck="false">
+            <button onclick="sendCmd('browseSetupFolder')">Browse...</button>
+        </div>
+        <div class="setup-add-row setup-add-buttons">
+            <button onclick="addSetup(false)">Add</button>
+            <button class="primary" onclick="addSetup(true)">Add and Switch</button>
+        </div>
+        <span id="setups-error" class="field-warn" aria-live="polite"></span>
+        <div class="modal-buttons">
+            <button onclick="closeSetupsModal()">Close</button>
         </div>
     </div>
 </div>

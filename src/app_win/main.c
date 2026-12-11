@@ -1,6 +1,7 @@
 #include <windows.h>
 #include <ole2.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "ui.h"
 #include "headless.h"
 #include "../backend_win/gpu_broker.h"
@@ -29,6 +30,20 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         int rc = run_headless(hInstance, pCmdLine);
         OleUninitialize();
         return rc;
+    }
+
+    /* Relaunched after switching setups: wait for the old instance to finish
+       shutting down so the single-instance check below does not trip. */
+    if (pCmdLine) {
+        const wchar_t *after = wcsstr(pCmdLine, L"--after-pid ");
+        if (after) {
+            DWORD pid = wcstoul(after + 12, NULL, 10);
+            HANDLE old = pid ? OpenProcess(SYNCHRONIZE, FALSE, pid) : NULL;
+            if (old) {
+                WaitForSingleObject(old, 60000);
+                CloseHandle(old);
+            }
+        }
     }
 
     /* Single-instance: one AppSandbox (GUI or headless) at a time. The headless
