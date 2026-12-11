@@ -163,26 +163,6 @@ The choice is stored in `HKLM\SOFTWARE\AppSandbox\DataDirectory`, which the head
 daemon and the Python SDK also read. When you switch folders, App Sandbox offers to copy
 the VM list and SSH key. VM disks stay where they are.
 
-## Guest drivers and sound (Windows host)
-
-The guest's audio (`AppSandboxVAD`), display (`AppSandboxVDD`) and shared-memory
-(`AppSandboxSHM`) drivers are kernel or user-mode drivers that Windows only loads when
-they are signed by Microsoft, or when the VM runs in Test Mode (Secure Boot off and
-`testsigning` on, which shows a "Test Mode" watermark).
-
-Upstream releases are signed through Microsoft's attestation signing, which needs the
-author's EV certificate. A build from GitHub Actions can't sign them, so the workflow
-copies the Microsoft-signed drivers from the matching upstream release
-(`AppSandbox-<version>-win-x64.zip`) into the build. The build log says whether it did:
-"Using Microsoft-signed drivers from jamesstringer90/appsandbox ...".
-
-If no matching upstream release exists, the build keeps its test-signed drivers. App Sandbox
-then turns on Test Mode for new Windows VMs, so that sound still works (the watermark is
-shown).
-
-Drivers are installed when a VM is created. A VM made with an older build keeps its old
-drivers and settings. Create a new VM to get the signed drivers and no watermark.
-
 ## Building and releasing (this fork)
 
 The **App Sandbox Windows Build** workflow (`.github/workflows/main.yml`) builds the Windows
@@ -192,7 +172,7 @@ artifact. To publish a release:
 1. Open **Actions**, pick **App Sandbox Windows Build** and choose **Run workflow**.
 2. Pick the branch and enter a **release_tag**, for example `v0.1.15-custom.2`.
 
-The workflow builds the app, swaps in the signed drivers, zips `bin\Release` as
+The workflow builds the app, zips `bin\Release` as
 `AppSandbox-<tag>-win-x64.zip` and publishes it as a pre-release on the Releases page.
 Unzip it anywhere and run `AppSandbox.exe`; it needs no installer.
 
