@@ -175,8 +175,14 @@ then create the VM.
   the way you would on a PC. You create the user account in the OS's own installer.
 - When the installer finishes, restart from inside the VM. It boots the installed system
   from the disk. The installer ISO stays attached as a DVD drive.
-- Networking uses **Internal** (or **External**), which gives the VM an address by DHCP. NAT
-  is not offered, because it needs the App Sandbox agent to set the address.
+- Networking defaults to **External**: the VM joins your network like another device and
+  gets its address and internet from your router. NAT is not offered, because it needs the
+  App Sandbox agent to set the address, and **Internal** is host-only (no internet). Some
+  Wi-Fi adapters can't be bridged; use Ethernet if External gets no connection.
+- With a GPU attached, the Hyper-V display comes up as a second display card, which stops
+  Xorg-based login screens (LightDM on Linux Mint, for example) from starting. Install the
+  OS with **GPU: None**, run the Tools disc installer (it fixes this on every boot), then
+  turn the GPU on.
 - Secure Boot is off, so any installer boots, and so do the GPU kernel module and other
   unsigned drivers.
 
@@ -186,9 +192,9 @@ Other OS VMs also get a second disc, **ASB_TOOLS**. App Sandbox builds it the fi
 you create an Other OS VM (it downloads the pinned Linux guest sources), keeps it in the
 data folder's `guest-tools` folder, and inserts it into the VM when it is ready.
 
-1. Create the VM with **GPU: Default GPU** (or change it later in Edit).
-2. Install your distribution and log in. The VM needs internet access.
-3. Open a terminal and run the installer from the disc:
+1. Create the VM with **GPU: None**, install your distribution and log in. The VM needs
+   internet access.
+2. Open a terminal and run the installer from the disc:
    ```
    sudo bash /run/media/$USER/ASB_TOOLS/install.sh    # Fedora, Arch, openSUSE
    sudo bash /media/$USER/ASB_TOOLS/install.sh        # Debian, Ubuntu, Mint
@@ -196,7 +202,7 @@ data folder's `guest-tools` folder, and inserts it into the VM when it is ready.
    It uses apt, dnf, pacman or zypper to install build tools and kernel headers, builds
    the `dxgkrnl` GPU module with DKMS (so it is rebuilt after kernel updates), installs the
    App Sandbox agent and Microsoft's D3D12 libraries, and sets up Mesa's D3D12 driver.
-4. Restart the VM, then start apps on the host GPU with `appsandbox-gpu <program>`, for
+3. Stop the VM, set **GPU: Default GPU** in Edit, start it, then start apps on the host GPU with `appsandbox-gpu <program>`, for
    example `appsandbox-gpu glxinfo -B`. For Steam games, set the launch options to
    `appsandbox-gpu %command%`.
 

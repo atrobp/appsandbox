@@ -12,7 +12,7 @@ This disc adds GPU acceleration to a Linux VM you installed yourself.
    If the disc is not mounted, open it once in the file manager, or run:
      sudo mkdir -p /mnt/asb && sudo mount /dev/sr1 /mnt/asb && sudo bash /mnt/asb/install.sh
 
-3. Restart the VM.
+3. Shut the VM down, set GPU to Default GPU (Edit), and start it.
 4. Run apps on the host GPU with:   appsandbox-gpu <program>
      appsandbox-gpu glxinfo -B          (the renderer should name your GPU)
      Steam launch options:  appsandbox-gpu %command%

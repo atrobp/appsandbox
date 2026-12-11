@@ -198,6 +198,54 @@ chmod 0755 /usr/local/bin/appsandbox-gpu
 echo "  Installed /usr/local/bin/appsandbox-gpu"
 [ -n "$DZN_ICD" ] || warn "No Mesa Vulkan D3D12 (dzn) driver was found; Vulkan apps will not use the host GPU."
 
+# Display fix: with a GPU partition attached, the VM's Hyper-V display comes
+# up as /dev/dri/card1 instead of card0, and Xorg (LightDM, Cinnamon, MATE,
+# Xfce) then fails with "Cannot run in framebuffer mode". Before the display
+# manager starts on each boot, point Xorg at whichever card the Hyper-V
+# display driver owns, or remove the setting when it is card0 anyway.
+cat > /usr/local/sbin/appsandbox-display-card <<'CARD_EOF'
+#!/bin/sh
+# Point Xorg at the Hyper-V display's DRM card (App Sandbox Other OS VMs).
+CONF=/etc/X11/xorg.conf.d/10-appsandbox.conf
+udevadm settle -t 5 2>/dev/null
+card=
+for i in 1 2 3 4 5 6 7 8 9 10; do
+    for c in /sys/class/drm/card[0-9]*; do
+        [ -e "$c/device/driver" ] || continue
+        case "$(basename "$(readlink -f "$c/device/driver")")" in
+            hyperv_drm|hyperv_fb) card=$(basename "$c"); break ;;
+        esac
+    done
+    [ -n "$card" ] && break
+    sleep 0.5
+done
+if [ -n "$card" ] && [ "$card" != card0 ]; then
+    mkdir -p /etc/X11/xorg.conf.d
+    printf 'Section "Device"\n    Identifier "appsandbox-hyperv"\n    Driver "modesetting"\n    Option "kmsdev" "/dev/dri/%s"\nEndSection\n' "$card" > "$CONF"
+else
+    rm -f "$CONF"
+fi
+exit 0
+CARD_EOF
+chmod 0755 /usr/local/sbin/appsandbox-display-card
+cat > /etc/systemd/system/appsandbox-display-card.service <<'CARD_EOF'
+[Unit]
+Description=Point Xorg at the Hyper-V display card (App Sandbox)
+After=systemd-udev-settle.service systemd-modules-load.service
+Before=display-manager.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/appsandbox-display-card
+
+[Install]
+WantedBy=graphical.target
+CARD_EOF
+systemctl daemon-reload
+systemctl enable appsandbox-display-card.service
+/usr/local/sbin/appsandbox-display-card
+echo "  Installed appsandbox-display-card (keeps the login screen working with a GPU attached)"
+
 # ---------------------------------------------------------------------------
 # 6. Check
 # ---------------------------------------------------------------------------

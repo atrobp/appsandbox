@@ -2669,7 +2669,7 @@ static int spawn_iso_patch_prefetch(const wchar_t *args)
  * --prefetch-repo), Microsoft's D3D12 user-mode libraries (--prefetch-wsl-deps)
  * and install.sh from resources\other-os, which the user runs in the guest
  * after installing the OS. Built on first use in the background. */
-#define ASB_OTHER_TOOLS_REV L"1"
+#define ASB_OTHER_TOOLS_REV L"2"
 static volatile LONG g_guest_tools_building = 0;
 
 static void guest_tools_iso_path(wchar_t *out, size_t len)
@@ -3770,8 +3770,9 @@ ASB_API HRESULT asb_vm_create_with_id(const AsbVmConfig *config, AsbVmId *create
     /* Other OS: the installer ISO boots on a blank disk and the user installs
        it by hand in the basic display window. Nothing App Sandbox-specific
        runs in the guest, so features that need the agent or guest drivers are
-       turned off, and NAT (static IP, set by the agent) becomes Internal,
-       which hands out addresses by DHCP. */
+       turned off, and NAT (static IP, set by the agent) becomes External
+       (bridged to the host's network), so the guest gets an address and
+       internet from the router by DHCP. Internal is host-only. */
     if (is_other_os(cfg.os_type)) {
         const wchar_t *error = NULL;
         DWORD attrs = cfg.image_path[0] ? GetFileAttributesW(cfg.image_path) : INVALID_FILE_ATTRIBUTES;
@@ -3792,8 +3793,8 @@ ASB_API HRESULT asb_vm_create_with_id(const AsbVmConfig *config, AsbVmId *create
         cfg.admin_user[0] = L'\0';
         SecureZeroMemory(cfg.admin_pass, sizeof(cfg.admin_pass));
         if (cfg.network_mode == NET_NAT) {
-            cfg.network_mode = NET_INTERNAL;
-            asb_log(L"Other OS \"%s\": using Internal networking (DHCP) instead of NAT.", cfg.name);
+            cfg.network_mode = NET_EXTERNAL;
+            asb_log(L"Other OS \"%s\": using External networking (DHCP from your router) instead of NAT.", cfg.name);
         }
     }
 
@@ -4799,8 +4800,8 @@ ASB_API HRESULT asb_vm_set_network_selection(AsbVm vm, int mode, const wchar_t *
     VmInstance *inst = &VM_AT(idx);
     if (!vm_config_editable(inst)) return E_ACCESSDENIED;
     if (mode < NET_NONE || mode > NET_INTERNAL || (adapter && mode != NET_EXTERNAL)) return E_INVALIDARG;
-    /* Other OS has no agent to set NAT's static address: use DHCP (Internal). */
-    if (mode == NET_NAT && is_other_os(inst->os_type)) mode = NET_INTERNAL;
+    /* Other OS has no agent to set NAT's static address: use DHCP (External). */
+    if (mode == NET_NAT && is_other_os(inst->os_type)) mode = NET_EXTERNAL;
     int previous_mode = inst->network_mode;
     wchar_t previous_adapter[ARRAYSIZE(inst->net_adapter)];
     if (adapter) {

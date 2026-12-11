@@ -165,7 +165,7 @@ install the OS yourself in the VM window. `adminUser` and `adminPass` are not ne
 For a Linux guest, GPU acceleration (`gpuMode` 1) and graceful shutdown work once the
 installer on the App Sandbox Tools disc has been run in the guest. SSH, screenshots,
 input and file transfers are unavailable, and NAT (`networkMode` 1) is replaced by
-Internal (3), which assigns addresses by DHCP.
+External (2), where the router assigns the address by DHCP.
 
 Windows guests support direct Unicode input through the AppSandbox guest input
 helper. Native macOS and Ubuntu guests support physical keys and text

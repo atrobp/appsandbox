@@ -112,6 +112,9 @@ function applyOsTypeUI() {
     modal.querySelectorAll('.hide-for-other').forEach(function(el) { el.style.display = isOther ? 'none' : ''; });
     modal.querySelectorAll('.other-only').forEach(function(el) { el.style.display = isOther ? '' : 'none'; });
     applyOtherOsNetwork(isOther);
+    /* Install Other OS without the GPU: with it attached, Xorg login screens
+       fail until the Tools disc installer has run (see README). */
+    if (isOther) setGpuSelection('gpu-mode', { gpuMode: 0, gpuId: '' });
     document.getElementById('macos-image-source').style.display = osType === 'macos27' ? '' : 'none';
     /* Linux distribution dropdown is dormant — kept in the DOM but always
        hidden so the cloud-image code path can be revived without
@@ -130,7 +133,7 @@ function applyOsTypeUI() {
 }
 
 /* Other OS has no agent to set NAT's static address, so offer only the
-   DHCP networks (None, External, Internal) and default to Internal. */
+   DHCP networks and default to External (bridged; Internal is host-only). */
 function applyOtherOsNetwork(isOther) {
     var net = document.getElementById('net-mode');
     if (!net) return;
@@ -139,9 +142,9 @@ function applyOtherOsNetwork(isOther) {
         nat.disabled = isOther;
         nat.hidden = isOther;
     }
-    if (isOther && net.value === '1') net.value = '3';
-    else if (!isOther && net.value === '3' && net.dataset.otherDefault === '1') net.value = '1';
-    net.dataset.otherDefault = (isOther && net.value === '3') ? '1' : '';
+    if (isOther && net.value === '1') net.value = '2';
+    else if (!isOther && net.value === '2' && net.dataset.otherDefault === '1') net.value = '1';
+    net.dataset.otherDefault = (isOther && net.value === '2') ? '1' : '';
     onNetModeChange();
 }
 
