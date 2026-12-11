@@ -19,6 +19,8 @@ Existing VMs and the old `C:\ProgramData\AppSandbox` data are left as they are.
 
 ## Custom answer file
 
+![New Sandbox dialog with the Answer File field](assets/answer-file.png)
+
 By default App Sandbox writes its own answer file for a Windows guest. To use your own
 `autounattend.xml`, pick it in **Answer File** in the New Sandbox dialog (or pass
 `unattendPath` to the API's `vm_create`). It works when the VM is built from a Windows ISO,
@@ -46,6 +48,8 @@ daemon and the Python SDK also read. When you switch folders, App Sandbox offers
 the VM list and SSH key. VM disks stay where they are.
 
 ## Setups
+
+![Setups dialog listing three data folders](assets/setups.png)
 
 You can keep several data folders side by side, each with a name and its own VM list, for
 example "Working" and "Fresh". The **Setup** button next to **+ New Sandbox** shows the one
