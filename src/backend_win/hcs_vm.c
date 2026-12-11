@@ -1080,6 +1080,28 @@ BOOL hcs_build_vm_json(const VmConfig *config, const wchar_t *endpoint_guid,
             L"\"VerticalResolution\":768"
         L"},");
 
+    /* Other OS: no agent, so no IDD display. Expose the synthetic video
+       adapter on \\.\pipe\<vm>.BasicSession (readable by the current user)
+       for the RDP basic-session window, which works from firmware onward. */
+    if (_wcsicmp(config->os_type, L"Other") == 0) {
+        wchar_t sid[128], name_esc[MAX_PATH * 2];
+        if (get_current_user_sid_string(sid, ARRAYSIZE(sid))) {
+            escape_json_path(config->name, name_esc, MAX_PATH * 2);
+            swprintf_s(video_section, ARRAYSIZE(video_section),
+                L"\"VideoMonitor\":{"
+                    L"\"HorizontalResolution\":1024,"
+                    L"\"VerticalResolution\":768,"
+                    L"\"ConnectionOptions\":{"
+                        L"\"AccessSids\":[\"%s\"],"
+                        L"\"NamedPipe\":\"\\\\\\\\.\\\\pipe\\\\%s.BasicSession\""
+                    L"}"
+                L"},",
+                sid, name_esc);
+        } else {
+            ui_log(L"Warning: could not read the current user SID; the VM display may not connect.");
+        }
+    }
+
     /* ComPorts — virtual COM1 wired to a named pipe (\\.\pipe\<vm>.com1)
        for Linux VMs. systemd's StandardOutput=journal+console writes
        firstboot script output to /dev/console (= /dev/ttyS0 = com1),
@@ -1582,7 +1604,11 @@ HRESULT hcs_stop_vm(VmInstance *instance)
         return S_OK;
     }
 
-    ui_log(L"Guest agent unavailable. Use Force Stop to terminate the VM.");
+    if (_wcsicmp(instance->os_type, L"Other") == 0)
+        ui_log(L"\"%s\" has no App Sandbox agent. Shut it down from inside the VM, or use Force Stop.",
+               instance->name);
+    else
+        ui_log(L"Guest agent unavailable. Use Force Stop to terminate the VM.");
     return HRESULT_FROM_WIN32(ERROR_NOT_SUPPORTED);
 }
 

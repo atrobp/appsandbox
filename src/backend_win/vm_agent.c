@@ -594,6 +594,9 @@ void vm_agent_start(VmInstance *instance)
     AgentConn *conn;
     WSADATA wsa;
 
+    /* "Other OS" guests have no App Sandbox agent to talk to. */
+    if (_wcsicmp(instance->os_type, L"Other") == 0) return;
+
     if (!g_wsa_init) {
         WSAStartup(MAKEWORD(2, 2), &wsa);
         g_wsa_init = TRUE;

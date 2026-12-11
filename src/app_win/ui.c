@@ -798,6 +798,48 @@ static void do_connect_idd(int idx)
    automatic RDP -> IDD switching handlers (WM_VM_AGENT_ONLINE,
    WM_VM_HYPERV_VIDEO_OFF) keep using the per-display functions so they
    can close one without re-opening the other. */
+static BOOL vm_is_other_os(const VmInstance *vm)
+{
+    return vm && _wcsicmp(vm->os_type, L"Other") == 0;
+}
+
+/* Other OS VMs have no agent, so their only display is the RDP basic
+   session. It opens on its own once vmwp.exe has created the VM's pipe,
+   once per run; closing the window keeps it closed until Connect. */
+#define OTHER_DISPLAY_TIMER_ID 0xA5D1
+static UINT64 g_other_auto_opened[ASB_MAX_VMS];
+
+static BOOL auto_open_other_displays(void)
+{
+    BOOL waiting = FALSE;
+    int i, j, count = asb_vm_count();
+    for (j = 0; j < ASB_MAX_VMS; j++) {
+        VmInstance *v = g_other_auto_opened[j] ? asb_find_vm_by_id(g_other_auto_opened[j]) : NULL;
+        if (!v || !v->running) g_other_auto_opened[j] = 0;
+    }
+    for (i = 0; i < count && i < ASB_MAX_VMS; i++) {
+        VmInstance *v = asb_vm_instance(asb_vm_get(i));
+        wchar_t pipe[300];
+        BOOL opened = FALSE;
+        int free_slot = -1;
+        if (!vm_is_other_os(v) || !v->running || v->display_suppressed || v->shutdown_requested)
+            continue;
+        for (j = 0; j < ASB_MAX_VMS; j++) {
+            if (g_other_auto_opened[j] == v->unique_id) opened = TRUE;
+            else if (!g_other_auto_opened[j] && free_slot < 0) free_slot = j;
+        }
+        if (opened || (g_displays[i] && vm_display_is_open(g_displays[i]))) continue;
+        swprintf_s(pipe, 300, L"\\\\.\\pipe\\%s.BasicSession", v->name);
+        if (!WaitNamedPipeW(pipe, 0) && GetLastError() == ERROR_FILE_NOT_FOUND) {
+            waiting = TRUE;   /* vmwp.exe hasn't created it yet */
+            continue;
+        }
+        if (free_slot >= 0) g_other_auto_opened[free_slot] = v->unique_id;
+        do_connect_rdp(i);
+    }
+    return waiting;
+}
+
 static void do_connect_vm(int idx)
 {
     VmInstance *vm;
@@ -806,6 +848,11 @@ static void do_connect_vm(int idx)
     vm = asb_vm_instance(asb_vm_get(idx));
     if (!vm || !vm->running) return;
     asb_vm_set_display_suppressed((AsbVm)vm, FALSE);
+    if (vm_is_other_os(vm)) {
+        if (g_displays[idx] && vm_display_is_open(g_displays[idx])) return;
+        do_connect_rdp(idx);
+        return;
+    }
     /* Direct ISO->VHDX flow boots straight into the configured rootfs with
        IDD live from the start, so the RDP fallback window is no longer
        needed. do_connect_rdp() + vm_display.c stay on disk as reference
@@ -1316,6 +1363,13 @@ static void handle_webview2_message(const wchar_t *json)
     } else if (wcscmp(action, L"shutdownVm") == 0) {
         int idx;
         if (json_vm_index(json, &idx)) {
+            if (vm_is_other_os(asb_vm_instance(asb_vm_get(idx)))) {
+                /* No agent to ask: keep the window open so the user can shut
+                   down from the guest's own menu. */
+                ui_show_alert(L"This VM has no App Sandbox agent, so it cannot be shut down from here. "
+                              L"Shut it down from inside the VM, or use Force Stop.");
+                return;
+            }
             safe_destroy_rdp(idx);
             safe_destroy_idd(idx);
             asb_vm_shutdown(asb_vm_get(idx));
@@ -1797,10 +1851,19 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         DestroyWindow(hwnd);
         return 0;
 
+    case WM_TIMER:
+        if (wp == OTHER_DISPLAY_TIMER_ID) {
+            reconcile_displays();
+            if (!auto_open_other_displays()) KillTimer(hwnd, OTHER_DISPLAY_TIMER_ID);
+            return 0;
+        }
+        break;
+
     case WM_CORE_CHANGED:
         InterlockedExchange(&g_refresh_pending, 0);
         if (g_command_depth || asb_api_busy()) return 0;
         reconcile_displays();
+        if (auto_open_other_displays()) SetTimer(hwnd, OTHER_DISPLAY_TIMER_ID, 1000, NULL);
         send_vm_list();
         send_templates();
         return 0;

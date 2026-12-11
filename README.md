@@ -50,6 +50,8 @@ On a Windows host it adds:
   See [Data folder](#data-folder-windows-host).
 - **Setups.** Keep several data folders, each with its own VM list, and switch between them
   from the **Setup** button. Each setup shows which VMs it holds.
+- **Other OS.** Install Linux Mint, Fedora, Arch, Debian or another OS from its own installer
+  ISO. See [Other OS](#other-os-windows-host).
 - **Builds and releases from GitHub Actions.** See
   [Building and releasing](#building-and-releasing-this-fork).
 
@@ -162,6 +164,27 @@ deletes files. The list is stored under `HKLM\SOFTWARE\AppSandbox\Setups`.
 The choice is stored in `HKLM\SOFTWARE\AppSandbox\DataDirectory`, which the headless
 daemon and the Python SDK also read. When you switch folders, App Sandbox offers to copy
 the VM list and SSH key. VM disks stay where they are.
+
+## Other OS (Windows host)
+
+Pick **Other OS (install it yourself)** as the OS Type to run an OS App Sandbox doesn't set
+up for you, such as Linux Mint, Fedora, Arch, Debian or Pop!_OS. Choose its installer ISO,
+then create the VM.
+
+- The VM boots the ISO on a blank disk, and its window opens by itself. Install the OS there
+  the way you would on a PC. You create the user account in the OS's own installer.
+- When the installer finishes, restart from inside the VM. It boots the installed system
+  from the disk. The ISO stays attached as a DVD drive.
+- Shut it down from inside the VM, or use Force Stop. App Sandbox has no agent in these VMs,
+  so its Shutdown button can't ask the guest to shut down.
+- Networking uses **Internal** (or **External**), which gives the VM an address by DHCP. NAT
+  is not offered, because it needs the App Sandbox agent to set the address.
+- Secure Boot is off, so any installer boots.
+
+What you don't get, because they need App Sandbox's guest agent or drivers: shared
+clipboard, sound, GPU acceleration, SSH, screen resizing, file transfers and the
+API's screenshots and input. The window is Hyper-V's basic display (up to 1024x768 at
+first; most Linux desktops let you pick a larger resolution in their display settings).
 
 ## Building and releasing (this fork)
 

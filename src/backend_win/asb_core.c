@@ -612,6 +612,13 @@ static void load_vm_state_json(VmInstance *vm)
    .cer files. The kernel-mode audio driver (AppSandboxVAD.sys) only loads in a
    test-signed guest when Secure Boot is off and testsigning is on, i.e. Test Mode.
    So the .cer beside the driver means: Windows guests need Test Mode for sound. */
+/* "Other OS": any installer ISO booted on a blank disk and installed by hand
+   through the basic display window. No guest agent, drivers or answer file. */
+static BOOL is_other_os(const wchar_t *os_type)
+{
+    return os_type && _wcsicmp(os_type, L"Other") == 0;
+}
+
 static BOOL guest_drivers_test_signed(void)
 {
     wchar_t exe_dir[MAX_PATH], path[MAX_PATH], *slash;
@@ -3357,6 +3364,7 @@ ASB_API const wchar_t *asb_validate_username(const wchar_t *os_type,
     BOOL is_linux = os_type && _wcsicmp(os_type, L"Linux") == 0;
     BOOL only_dots_spaces = TRUE;
 
+    if (is_other_os(os_type)) return NULL;   /* account is made in the guest's own installer */
     username = trimmed_username(username, &length);
     if (!length) return L"Username is required.";
     for (i = 0; i < length; i++) {
@@ -3431,6 +3439,7 @@ ASB_API const wchar_t *asb_validate_password(const wchar_t *os_type,
     size_t units = 0, code_points = 0, utf8_bytes = 0;
     BOOL is_linux = os_type && _wcsicmp(os_type, L"Linux") == 0;
 
+    if (is_other_os(os_type)) return NULL;
     if (!password || !password[0]) return L"Password is required.";
     while (password[units]) {
         unsigned ch = password[units++];
@@ -3554,7 +3563,8 @@ ASB_API HRESULT asb_vm_create_with_id(const AsbVmConfig *config, AsbVmId *create
         const wchar_t *user = trimmed_username(config->username, &user_length);
         wcsncpy_s(cfg.admin_user, ARRAYSIZE(cfg.admin_user), user, user_length);
     }
-    wcscpy_s(cfg.admin_pass, ARRAYSIZE(cfg.admin_pass), config->password);
+    if (config->password)
+        wcscpy_s(cfg.admin_pass, ARRAYSIZE(cfg.admin_pass), config->password);
     cfg.ram_mb = config->ram_mb;
     cfg.hdd_gb = config->hdd_gb;
     cfg.cpu_cores = config->cpu_cores;
@@ -3577,7 +3587,8 @@ ASB_API HRESULT asb_vm_create_with_id(const AsbVmConfig *config, AsbVmId *create
         wcscpy_s(cfg.unattend_path, MAX_PATH, config->unattend_path);
 
     /* Defaults */
-    DWORD minimum_hdd=_wcsicmp(cfg.os_type,L"Linux")==0?ASB_API_MIN_LINUX_HDD_GB:ASB_API_MIN_HDD_GB;
+    BOOL small_disk_guest=_wcsicmp(cfg.os_type,L"Linux")==0 || is_other_os(cfg.os_type);
+    DWORD minimum_hdd=small_disk_guest?ASB_API_MIN_LINUX_HDD_GB:ASB_API_MIN_HDD_GB;
     if (cfg.hdd_gb == 0) cfg.hdd_gb = from_template?asb_template_hdd_gb(template_idx):minimum_hdd;
     if (!cfg.hdd_gb) return E_FAIL;
     if (!config->hdd_gb && cfg.hdd_gb<minimum_hdd) cfg.hdd_gb=minimum_hdd;
@@ -3587,7 +3598,7 @@ ASB_API HRESULT asb_vm_create_with_id(const AsbVmConfig *config, AsbVmId *create
         cfg.ram_mb=asb_api_default_ram_mb(memory.ullTotalPhys/(1024ULL*1024ULL));
     }
     const char *resource_error=asb_api_validate_ram_mb((int)cfg.ram_mb);
-    if (!resource_error) resource_error=asb_api_validate_hdd_gb((int)cfg.hdd_gb,_wcsicmp(cfg.os_type,L"Linux")==0);
+    if (!resource_error) resource_error=asb_api_validate_hdd_gb((int)cfg.hdd_gb,small_disk_guest);
     if (resource_error) {
         wchar_t message[128];
         swprintf_s(message,ARRAYSIZE(message),L"%S",resource_error);
@@ -3603,6 +3614,38 @@ ASB_API HRESULT asb_vm_create_with_id(const AsbVmConfig *config, AsbVmId *create
        reject them, and we don't ship a MOK enrollment flow. */
     if (_wcsicmp(cfg.os_type, L"Linux") == 0) {
         cfg.test_mode = TRUE;
+    }
+
+    /* Other OS: the installer ISO boots on a blank disk and the user installs
+       it by hand in the basic display window. Nothing App Sandbox-specific
+       runs in the guest, so features that need the agent or guest drivers are
+       turned off, and NAT (static IP, set by the agent) becomes Internal,
+       which hands out addresses by DHCP. */
+    if (is_other_os(cfg.os_type)) {
+        const wchar_t *error = NULL;
+        DWORD attrs = cfg.image_path[0] ? GetFileAttributesW(cfg.image_path) : INVALID_FILE_ATTRIBUTES;
+        if (is_template_create || from_template)
+            error = L"Other OS VMs cannot use or build templates.";
+        else if (!cfg.image_path[0])
+            error = L"Other OS needs an installer ISO.";
+        else if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY))
+            error = L"The installer ISO was not found.";
+        if (error) {
+            asb_log(L"Error: %s", error);
+            asb_alert(error);
+            return E_INVALIDARG;
+        }
+        cfg.test_mode = FALSE;
+        cfg.gpu_mode = GPU_NONE;
+        cfg.gpu_id[0] = L'\0';
+        cfg.ssh_enabled = FALSE;
+        cfg.ssh_deploy_key = FALSE;
+        cfg.admin_user[0] = L'\0';
+        SecureZeroMemory(cfg.admin_pass, sizeof(cfg.admin_pass));
+        if (cfg.network_mode == NET_NAT) {
+            cfg.network_mode = NET_INTERNAL;
+            asb_log(L"Other OS \"%s\": using Internal networking (DHCP) instead of NAT.", cfg.name);
+        }
     }
 
     /* Windows guest + test-signed drivers (dev/CI build): without Test Mode the
@@ -3985,6 +4028,11 @@ build_failed:
             /* Linux: handled entirely in linux_create_thread via the
                use_linux_cloud branch above. No synchronous Linux path
                here. */
+            /* Other OS: the installer ISO itself is the VM's DVD. UEFI finds
+               nothing on the blank disk and boots it; once installed, the
+               disk boots first. */
+            if (is_other_os(cfg.os_type))
+                wcscpy_s(cfg.resources_iso_path, MAX_PATH, cfg.image_path);
         }
     }
     SecureZeroMemory(cfg.admin_pass, sizeof(cfg.admin_pass));
@@ -4022,6 +4070,8 @@ build_failed:
 
     update_vm_gpu_name(inst);
     wcscpy_s(inst->resources_iso_path, MAX_PATH, cfg.resources_iso_path);
+    /* No agent reports install progress for Other OS: show it as a normal VM. */
+    if (is_other_os(cfg.os_type)) inst->install_complete = TRUE;
     /* hcs_create_vm copies ssh_enabled onto the instance but not the deploy
        fields, so the from-template path sets them here (the ISO and Linux
        paths set them inline on their own instance copies). */
@@ -4599,6 +4649,8 @@ ASB_API HRESULT asb_vm_set_network_selection(AsbVm vm, int mode, const wchar_t *
     VmInstance *inst = &VM_AT(idx);
     if (!vm_config_editable(inst)) return E_ACCESSDENIED;
     if (mode < NET_NONE || mode > NET_INTERNAL || (adapter && mode != NET_EXTERNAL)) return E_INVALIDARG;
+    /* Other OS has no agent to set NAT's static address: use DHCP (Internal). */
+    if (mode == NET_NAT && is_other_os(inst->os_type)) mode = NET_INTERNAL;
     int previous_mode = inst->network_mode;
     wchar_t previous_adapter[ARRAYSIZE(inst->net_adapter)];
     if (adapter) {

@@ -156,9 +156,15 @@ Choose operations and guest types using these capabilities.
 | GPU selection by `gpuId` | Supported | Unsupported |
 | Network modes | `0` None, `1` NAT, `2` External, `3` Internal | `1` NAT |
 
-The OS identifiers are `windows11`, `ubuntu2604lts`, and `macos27`, selecting
-Windows 11, Ubuntu 26.04 LTS, and macOS 27 respectively. No other Linux distribution
-or Ubuntu version is supported. Use `osName` and `guestOsNames` for display labels.
+The OS identifiers are `windows11`, `ubuntu2604lts`, `otheros`, and `macos27`,
+selecting Windows 11, Ubuntu 26.04 LTS, Other OS, and macOS 27 respectively. Use
+`osName` and `guestOsNames` for display labels.
+
+`otheros` (Windows host) boots any installer ISO in `imagePath` on a blank disk; you
+install the OS yourself in the VM window. `adminUser` and `adminPass` are not needed.
+It has no guest agent, so SSH, screenshots, input, file transfers, GPU and graceful
+shutdown are unavailable, and NAT (`networkMode` 1) is replaced by Internal (3), which
+assigns addresses by DHCP.
 
 Windows guests support direct Unicode input through the AppSandbox guest input
 helper. Native macOS and Ubuntu guests support physical keys and text
@@ -253,7 +259,7 @@ Paths refer to files and directories on the host running AppSandbox.
 | Key | Meaning |
 |---|---|
 | `name` | Required guest hostname. Letters, digits, and hyphens; not all digits; no leading/trailing hyphen. Windows names are at most 15 characters; Ubuntu/macOS names at most 63. Ubuntu names must be lowercase. Names must be unique across VMs and templates. |
-| `osType` | Required. Choose a value from `capabilities.guestOs`, or `templateGuestOs` when creating a template. Use `windows11`, `ubuntu2604lts`, or `macos27` as advertised by the host. |
+| `osType` | Required. Choose a value from `capabilities.guestOs`, or `templateGuestOs` when creating a template. Use `windows11`, `ubuntu2604lts`, `otheros`, or `macos27` as advertised by the host. |
 | `imagePath` | Host path to a Windows or Ubuntu 26.04 LTS installer ISO, required when creating from an image. Omit for `macos27` to automatically download and cache the macOS restore image. Omit when using a template. |
 | `templateName` / `templateId` | Select one ready template matching the guest OS. `templateId` uses the `template-…` identity. Specify only one selector. |
 | `diskDirectory` | Parent directory for the VM's storage; omitted or empty uses the host's `defaultDiskDirectory`. |

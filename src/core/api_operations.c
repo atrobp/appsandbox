@@ -5,7 +5,7 @@
 #define ASB_STRING_VALUE(x) #x
 #define ASB_STRING(x) ASB_STRING_VALUE(x)
 #define BOOL "{\"type\":\"boolean\"}"
-#define OS_TYPE "{\"type\":\"string\",\"description\":\"windows11, ubuntu2604lts, or macos27. These identify Windows 11, Ubuntu 26.04 LTS, and macOS 27. Other Linux distributions and versions are unsupported.\"}"
+#define OS_TYPE "{\"type\":\"string\",\"description\":\"windows11, ubuntu2604lts, otheros, or macos27. These identify Windows 11, Ubuntu 26.04 LTS, Other OS, and macOS 27. otheros (Windows host) boots any installer ISO on a blank disk for a manual install, with no guest agent: no SSH, clipboard, GPU or automatic setup.\"}"
 #define IMAGE "{\"type\":\"string\",\"description\":\"Host path to a Windows or Ubuntu installer ISO. Omit for macos27: AppSandbox automatically downloads and caches the macOS restore image. Omit when using a template.\"}"
 #define NET_ADAPTER "{\"type\":\"string\",\"description\":\"Windows External networking adapter name or the netAdapter value of an existing switch from host_status. Use an empty string for automatic adapter selection.\"}"
 #define RAM "{\"type\":\"integer\",\"minimum\":0,\"description\":\"Even MB, at least 4096. Omitted or zero uses half host RAM, capped at 12288 MB with a 4096 MB floor. Explicit allocations may exceed the default cap.\"}"
