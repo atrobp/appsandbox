@@ -114,8 +114,10 @@ fi
 step "2/7 Copying App Sandbox sources"
 mkdir -p "$DEST"
 for d in agent-src dxgkrnl-src asb_drm-src wsl-deps systemd; do
+    # Keep what an earlier run installed when this disc lacks the folder.
+    [ -d "$DISC/$d" ] || continue
     rm -rf "${DEST:?}/$d"
-    [ -d "$DISC/$d" ] && cp -r "$DISC/$d" "$DEST/" && echo "  $DEST/$d"
+    cp -r "$DISC/$d" "$DEST/" && echo "  $DEST/$d"
 done
 chmod -R u+w "$DEST"
 
@@ -185,6 +187,39 @@ systemctl restart appsandbox-agent.service || warn "The agent did not start."
 # 5. Microsoft D3D12 libraries + Mesa D3D12 driver
 # ---------------------------------------------------------------------------
 step "5/7 Setting up OpenGL and Vulkan on the host GPU"
+# Microsoft's D3D12 libraries (libd3d12, libd3d12core, libdxcore). The disc
+# normally carries them; if App Sandbox could not download them when it
+# built the disc, fetch them here from the same Microsoft package feed.
+if [ ! -s "$DEST/wsl-deps/libd3d12.so" ] || [ ! -s "$DEST/wsl-deps/libdxcore.so" ]; then
+    echo "  The disc has no D3D12 libraries; downloading them from Microsoft..."
+    if command -v python3 >/dev/null 2>&1 && python3 - "$DEST/wsl-deps" <<'PY_EOF'
+import io, os, sys, urllib.request, zipfile
+feed = "https://pkgs.dev.azure.com/shine-oss/13eb32df-d33f-470f-b930-499535a958b4/_packaging/7925a3a1-b93c-4977-8a97-5b877bf2068b/nuget/v3/flat2"
+d3d = "1.611.1-81528511"
+dxc = "10.0.26100.1-240331-1435.ge-release"
+out = sys.argv[1] if len(sys.argv) > 1 else "/opt/appsandbox/wsl-deps"
+pkgs = [
+    (f"{feed}/microsoft.direct3d.linux/{d3d}/microsoft.direct3d.linux.{d3d}.nupkg",
+     {"build/native/lib/x64/libd3d12.so": "libd3d12.so",
+      "build/native/lib/x64/libd3d12core.so": "libd3d12core.so"}),
+    (f"{feed}/microsoft.dxcore.linux.amd64fre/{dxc}/microsoft.dxcore.linux.amd64fre.{dxc}.nupkg",
+     {"build/native/lib/libDXCore.so": "libdxcore.so"}),
+]
+os.makedirs(out, exist_ok=True)
+for url, files in pkgs:
+    data = urllib.request.urlopen(url, timeout=120).read()
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        for src, dst in files.items():
+            with open(os.path.join(out, dst), "wb") as f:
+                f.write(z.read(src))
+            print("installed", os.path.join(out, dst))
+PY_EOF
+    then
+        :
+    else
+        warn "Could not download Microsoft's D3D12 libraries; the GPU and window resizing will not work."
+    fi
+fi
 if [ -d "$DEST/wsl-deps" ]; then
     echo "$DEST/wsl-deps" > /etc/ld.so.conf.d/appsandbox-wsl-deps.conf
 fi

@@ -2669,7 +2669,7 @@ static int spawn_iso_patch_prefetch(const wchar_t *args)
  * --prefetch-repo), Microsoft's D3D12 user-mode libraries (--prefetch-wsl-deps)
  * and install.sh from resources\other-os, which the user runs in the guest
  * after installing the OS. Built on first use in the background. */
-#define ASB_OTHER_TOOLS_REV L"4"
+#define ASB_OTHER_TOOLS_REV L"5"
 static volatile LONG g_guest_tools_building = 0;
 
 static void guest_tools_iso_path(wchar_t *out, size_t len)
