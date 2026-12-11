@@ -37,6 +37,57 @@ jobs:
           if ($LASTEXITCODE -ne 0) {
             throw "App Sandbox release build failed."
           }
+      - name: Use official Microsoft-signed drivers
+        # Our builds cannot get drivers Microsoft-signed (that needs the upstream
+        # EV certificate + Partner Center account). The driver code here is
+        # unchanged from upstream, so take the Microsoft-signed drivers from the
+        # upstream release of the SAME version. Then guest drivers load with
+        # Secure Boot on: no Test Mode, no watermark. If no matching release
+        # exists, keep the test-signed drivers (the app then enables Test Mode).
+        continue-on-error: true
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPSTREAM: jamesstringer90/appsandbox
+        run: |
+          $ErrorActionPreference = "Stop"
+          [xml]$props = Get-Content Directory.Build.props
+          $pg = $props.Project.PropertyGroup | Where-Object { $_.AsbVersionMajor } | Select-Object -First 1
+          $short = "$($pg.AsbVersionMajor).$($pg.AsbVersionMinor).$($pg.AsbVersionPatch)"
+          $asset = "AppSandbox-$short-win-x64.zip"
+          Write-Host "Looking for $asset in $env:UPSTREAM releases..."
+          $releases = gh api "repos/$env:UPSTREAM/releases?per_page=100" | ConvertFrom-Json
+          $url = $null
+          foreach ($r in $releases) { foreach ($a in $r.assets) { if ($a.name -eq $asset) { $url = $a.browser_download_url; break } }; if ($url) { break } }
+          if (-not $url) {
+            Write-Host "::warning::No upstream release asset $asset - keeping test-signed drivers (VMs will use Test Mode)."
+            exit 0
+          }
+          Invoke-WebRequest $url -OutFile upstream.zip
+          Expand-Archive upstream.zip -DestinationPath upstream -Force
+          $inf = Get-ChildItem upstream -Recurse -Filter AppSandboxVAD.inf | Select-Object -First 1
+          if (-not $inf) { Write-Host "::warning::Upstream zip has no drivers folder - keeping test-signed drivers."; exit 0 }
+          $src = $inf.DirectoryName
+          $names = 'AppSandboxVDD.inf','AppSandboxVDD.cat','AppSandboxVDD.dll',
+                   'AppSandboxVAD.inf','AppSandboxVAD.cat','AppSandboxVAD.sys',
+                   'AppSandboxSHM.inf','AppSandboxSHM.cat','AppSandboxSHM.sys'
+          foreach ($n in $names) {
+            if (-not (Test-Path (Join-Path $src $n))) { Write-Host "::warning::Upstream is missing $n - keeping test-signed drivers."; exit 0 }
+          }
+          foreach ($cat in 'AppSandboxVDD.cat','AppSandboxVAD.cat','AppSandboxSHM.cat') {
+            $sig = Get-AuthenticodeSignature (Join-Path $src $cat)
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'Microsoft') {
+              Write-Host "::warning::$cat is not Microsoft-signed ($($sig.Status)) - keeping test-signed drivers."; exit 0
+            }
+          }
+          foreach ($dir in 'bin\Release\drivers','bin\Release\resources\drivers') {
+            if (-not (Test-Path $dir)) { continue }
+            foreach ($n in $names) { Copy-Item (Join-Path $src $n) (Join-Path $dir $n) -Force }
+            # No test certificates: the app reads their absence as "signed drivers, no Test Mode".
+            Remove-Item (Join-Path $dir '*.cer') -Force -ErrorAction SilentlyContinue
+          }
+          Write-Host "Using Microsoft-signed drivers from $env:UPSTREAM $asset."
+
       - name: Upload Main EXE
         if: always()
         uses: actions/upload-artifact@v4
@@ -81,9 +132,10 @@ jobs:
 
           - Use your own autounattend.xml (Answer File in New Sandbox).
           - Choose where App Sandbox keeps its data (prompted on first launch, or AppSandbox.exe --choose-data-dir).
-          - Windows VMs get Test Mode automatically with this build so guest sound works.
+          - Guest drivers are the Microsoft-signed ones from the official release of the same version when
+            available (no Test Mode needed). If not, they are test-signed and new Windows VMs use Test Mode.
 
-          The guest drivers in this build are test-signed, not Microsoft-signed, and the app is not code-signed,
-          so Windows SmartScreen may warn when you run it. Unzip and run AppSandbox.exe as administrator.
+          The app itself is not code-signed, so Windows SmartScreen may warn when you run it.
+          Unzip and run AppSandbox.exe as administrator.
           "@
           gh release create $env:TAG $zip --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "App Sandbox $env:TAG" --notes $notes --prerelease
