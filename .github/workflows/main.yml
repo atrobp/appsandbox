@@ -4,9 +4,14 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Publish a GitHub release with this tag (e.g. v0.1.15-custom.1). Leave empty to only build."
+        required: false
+        default: ""
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -55,3 +60,30 @@ jobs:
           name: AppSandbox-Build-Logs
           path: release-build.log
           if-no-files-found: ignore
+
+      - name: Publish GitHub release
+        if: success() && github.event_name == 'workflow_dispatch' && inputs.release_tag != ''
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $zip = "AppSandbox-$env:TAG-win-x64.zip"
+          # Ship the app the way a release zip is laid out, minus symbols and build leftovers.
+          $stage = "release-stage\AppSandbox"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          robocopy bin\Release $stage /E /XF *.pdb *.lib *.exp *.ilk *.iobj *.ipdb *.log /XD _package _attest | Out-Null
+          if ($LASTEXITCODE -ge 8) { throw "robocopy failed ($LASTEXITCODE)" }
+          Compress-Archive -Path "release-stage\AppSandbox" -DestinationPath $zip -Force
+          $notes = @"
+          Unofficial build of App Sandbox from branch ${{ github.ref_name }} (commit ${{ github.sha }}).
+
+          - Use your own autounattend.xml (Answer File in New Sandbox).
+          - Choose where App Sandbox keeps its data (prompted on first launch, or AppSandbox.exe --choose-data-dir).
+          - Windows VMs get Test Mode automatically with this build so guest sound works.
+
+          The guest drivers in this build are test-signed, not Microsoft-signed, and the app is not code-signed,
+          so Windows SmartScreen may warn when you run it. Unzip and run AppSandbox.exe as administrator.
+          "@
+          gh release create $env:TAG $zip --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "App Sandbox $env:TAG" --notes $notes --prerelease
