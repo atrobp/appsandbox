@@ -38,6 +38,26 @@ Mac features:
 Requirements:
 Windows 11 with an x64 Processor or macOS 27 or newer (M Series)
 
+## What this fork adds
+
+This is a fork of [jamesstringer90/appsandbox](https://github.com/jamesstringer90/appsandbox).
+Its builds are on this fork's [Releases](https://github.com/atrobp/appsandbox/releases) page.
+On a Windows host it adds:
+
+- **Your own answer file.** Install a Windows VM with your own `autounattend.xml` instead
+  of the generated one. See [Custom answer file](#custom-answer-file-windows-host).
+- **Choose where App Sandbox keeps its data** instead of `C:\ProgramData\AppSandbox`.
+  See [Data folder](#data-folder-windows-host).
+- **Setups.** Keep several data folders, each with its own VM list, and switch between them
+  from the **Setup** button. Each setup shows which VMs it holds.
+- **Sound without Test Mode.** Builds ship Microsoft-signed guest drivers, so audio works
+  with Secure Boot on and no "Test Mode" watermark. See
+  [Guest drivers and sound](#guest-drivers-and-sound-windows-host).
+- **Builds and releases from GitHub Actions.** See
+  [Building and releasing](#building-and-releasing-this-fork).
+
+Existing VMs and the old `C:\ProgramData\AppSandbox` data are left as they are.
+
 ## About App Sandbox
 
 App Sandbox creates and runs full desktop virtual machines — Windows 11, Ubuntu, and
@@ -145,6 +165,55 @@ deletes files. The list is stored under `HKLM\SOFTWARE\AppSandbox\Setups`.
 The choice is stored in `HKLM\SOFTWARE\AppSandbox\DataDirectory`, which the headless
 daemon and the Python SDK also read. When you switch folders, App Sandbox offers to copy
 the VM list and SSH key. VM disks stay where they are.
+
+## Guest drivers and sound (Windows host)
+
+The guest's audio (`AppSandboxVAD`), display (`AppSandboxVDD`) and shared-memory
+(`AppSandboxSHM`) drivers are kernel or user-mode drivers that Windows only loads when
+they are signed by Microsoft, or when the VM runs in Test Mode (Secure Boot off and
+`testsigning` on, which shows a "Test Mode" watermark).
+
+Upstream releases are signed through Microsoft's attestation signing, which needs the
+author's EV certificate. A build from GitHub Actions can't sign them, so the workflow
+copies the Microsoft-signed drivers from the matching upstream release
+(`AppSandbox-<version>-win-x64.zip`) into the build. The build log says whether it did:
+"Using Microsoft-signed drivers from jamesstringer90/appsandbox ...".
+
+If no matching upstream release exists, the build keeps its test-signed drivers. App Sandbox
+then turns on Test Mode for new Windows VMs, so that sound still works (the watermark is
+shown).
+
+Drivers are installed when a VM is created. A VM made with an older build keeps its old
+drivers and settings. Create a new VM to get the signed drivers and no watermark.
+
+## Building and releasing (this fork)
+
+The **App Sandbox Windows Build** workflow (`.github/workflows/main.yml`) builds the Windows
+app on every push to `main`, and whenever you run it by hand. It uploads the build as an
+artifact. To publish a release:
+
+1. Open **Actions**, pick **App Sandbox Windows Build** and choose **Run workflow**.
+2. Pick the branch and enter a **release_tag**, for example `v0.1.15-custom.2`.
+
+The workflow builds the app, swaps in the signed drivers, zips `bin\Release` as
+`AppSandbox-<tag>-win-x64.zip` and publishes it as a pre-release on the Releases page.
+Unzip it anywhere and run `AppSandbox.exe`; it needs no installer.
+
+## Keeping things organised (suggested layout)
+
+```
+D:\AppSandbox\
+  App\            AppSandbox.exe and its files (or C:\Program Files\AppSandbox)
+  Setups\
+    Working\      a data folder: vms.cfg, SSH key, logs and VM disks
+    Fresh\
+  ISOs\           Windows and Ubuntu installer images
+  AnswerFiles\    your autounattend.xml files
+```
+
+By default a new VM's disk goes into the active setup folder. If you pick another
+**HDD Location**, for example a faster or bigger drive, App Sandbox creates a subfolder named
+after the VM there (`E:\VMs\Gaming\`). Deleting a VM removes only that subfolder.
 
 ## How to support the project
 
