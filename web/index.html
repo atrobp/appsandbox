@@ -96,6 +96,13 @@
                 </div>
             </div>
 
+            <label class="win-only" for="unattend-path">Answer File:</label>
+            <div class="image-row win-only">
+                <input type="text" id="unattend-path" placeholder="Optional autounattend.xml (blank = generated)" title="Use your own autounattend.xml instead of the one AppSandbox generates. Its specialize and oobeSystem passes are used; it should create the user account. Needs a Windows ISO (not a template)." autocorrect="off" autocapitalize="off" spellcheck="false">
+                <button id="btn-browse-unattend" onclick="sendCmd('browseUnattend')">Browse...</button>
+                <button id="btn-clear-unattend" onclick="clearUnattendPath()">Clear</button>
+            </div>
+
             <label class="needs-linux-version">Distribution:</label>
             <div class="form-row needs-linux-version">
                 <select id="linux-version">

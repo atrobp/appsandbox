@@ -13,6 +13,7 @@
 #include "webview2_bridge.h"
 #include "ui.h"
 #include "../../tools/transport/asb_automation.h"
+#include "data_dir.h"   /* App Sandbox data folder */
 
 #pragma comment(lib,"dcomp.lib")
 
@@ -390,8 +391,8 @@ AgentOverlay *agent_overlay_create(HWND render,HWND notify,UINT take_message,UIN
     create=g_loader?(CreateEnvironment)GetProcAddress(g_loader,"CreateCoreWebView2EnvironmentWithOptions"):NULL;
     ReleaseSRWLockExclusive(&g_loader_lock);
     if (!create) { agent_overlay_destroy(s);return NULL; }
-    if (!GetEnvironmentVariableW(L"ProgramData",base,ARRAYSIZE(base))) wcscpy_s(base,ARRAYSIZE(base),L"C:\\ProgramData");
-    swprintf_s(profile,ARRAYSIZE(profile),L"%s\\AppSandbox\\AgentOverlayWebView2Data",base);
+    asb_data_dir(base,ARRAYSIZE(base));
+    swprintf_s(profile,ARRAYSIZE(profile),L"%s\\AgentOverlayWebView2Data",base);
     cb=webview2_callback_new(&env_vtable,&IID_ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,s,state_addref,state_release);
     if (!cb) { agent_overlay_destroy(s);return NULL; }
     hr=create(NULL,profile,NULL,(ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler*)cb);

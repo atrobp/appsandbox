@@ -29,6 +29,7 @@
 #include <stdlib.h>
 #include <limits.h>
 #include <shlobj.h>
+#include "../backend_win/data_dir.h"   /* App Sandbox data folder */
 
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "comdlg32.lib")
@@ -1137,7 +1138,7 @@ static void handle_webview2_message(const wchar_t *json)
         wchar_t name_buf[256] = {0}, os_buf[32] = {0}, img_buf[MAX_PATH] = {0};
         wchar_t tpl_buf[256] = {0}, user_buf[128] = {0}, pass_buf[256] = {0};
         wchar_t adapter_buf[256] = {0}, disk_buf[MAX_PATH + 1] = {0};
-        wchar_t gpu_id[512] = {0};
+        wchar_t gpu_id[512] = {0}, unattend_buf[MAX_PATH] = {0};
         int val;
         BOOL is_tpl = FALSE;
 
@@ -1208,6 +1209,8 @@ static void handle_webview2_message(const wchar_t *json)
         cfg.is_template = is_tpl;
         cfg.disk_directory = disk_buf;
         cfg.gpu_id = gpu_id;
+        json_get_string(json, L"unattendPath", unattend_buf, MAX_PATH);
+        cfg.unattend_path = unattend_buf;
 
         if (json_get_int(json, L"hddGb", &val)) cfg.hdd_gb = (DWORD)val;
         if (json_get_int(json, L"ramMb", &val)) cfg.ram_mb = (DWORD)val;
@@ -1293,12 +1296,11 @@ static void handle_webview2_message(const wchar_t *json)
                    key) keep the normal fingerprint prompt. */
                 if (inst->ssh_deploy_key) {
                     wchar_t base[MAX_PATH], tmp[MAX_PATH];
-                    if (!GetEnvironmentVariableW(L"ProgramData", base, MAX_PATH))
-                        wcscpy_s(base, MAX_PATH, L"C:\\ProgramData");
+                    asb_data_dir(base, MAX_PATH);
                     if (!GetTempPathW(MAX_PATH, tmp))
                         wcscpy_s(tmp, MAX_PATH, L"C:\\Windows\\Temp\\");
                     _snwprintf_s(keyopt, 700, _TRUNCATE,
-                        L"-i \"%s\\AppSandbox\\ssh\\id_appsandbox\" -o IdentitiesOnly=yes "
+                        L"-i \"%s\\ssh\\id_appsandbox\" -o IdentitiesOnly=yes "
                         L"-o StrictHostKeyChecking=no -o \"UserKnownHostsFile=%sappsandbox_known_hosts\" ",
                         base, tmp);
                 }
@@ -1466,6 +1468,27 @@ static void handle_webview2_message(const wchar_t *json)
             jb_init(&jb, json_buf, 2048);
             jb_object_begin(&jb);
             jb_string(&jb, L"type", L"browseResult");
+            jb_string(&jb, L"path", file);
+            jb_object_end(&jb);
+            webview2_post(json_buf);
+        }
+    } else if (wcscmp(action, L"browseUnattend") == 0) {
+        OPENFILENAMEW ofn;
+        wchar_t file[MAX_PATH] = { 0 };
+        ZeroMemory(&ofn, sizeof(ofn));
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = g_hwnd_main;
+        ofn.lpstrFilter = L"Answer Files (*.xml)\0*.xml\0All Files\0*.*\0";
+        ofn.lpstrTitle = L"Select autounattend.xml";
+        ofn.lpstrFile = file;
+        ofn.nMaxFile = MAX_PATH;
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+        if (GetOpenFileNameW(&ofn)) {
+            wchar_t json_buf[2048];
+            JsonBuilder jb;
+            jb_init(&jb, json_buf, 2048);
+            jb_object_begin(&jb);
+            jb_string(&jb, L"type", L"browseUnattendResult");
             jb_string(&jb, L"path", file);
             jb_object_end(&jb);
             webview2_post(json_buf);

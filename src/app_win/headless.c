@@ -34,6 +34,7 @@
 #include "mcp_server.h"
 #include <errno.h>
 #include <limits.h>
+#include "../backend_win/data_dir.h"   /* App Sandbox data folder */
 
 #pragma comment(lib,"windowscodecs.lib")
 #pragma comment(lib,"crypt32.lib")
@@ -193,23 +194,17 @@ static void api_event(const CoreVmEvent *event, void *context)
     }
 }
 
-/* ---- ProgramData paths ---- */
+/* ---- Data folder paths (see backend_win/data_dir.h) ---- */
 
 static void programdata_path(wchar_t *out, size_t cap, const wchar_t *leaf)
 {
-    wchar_t base[MAX_PATH];
-    if (!GetEnvironmentVariableW(L"ProgramData", base, MAX_PATH))
-        wcscpy_s(base, MAX_PATH, L"C:\\ProgramData");
-    swprintf_s(out, cap, L"%s\\AppSandbox\\%s", base, leaf);
+    asb_data_path(out, cap, leaf);
 }
 
 static void open_log(void)
 {
-    wchar_t dir[MAX_PATH], path[MAX_PATH], base[MAX_PATH];
-    if (!GetEnvironmentVariableW(L"ProgramData", base, MAX_PATH))
-        wcscpy_s(base, MAX_PATH, L"C:\\ProgramData");
-    swprintf_s(dir, MAX_PATH, L"%s\\AppSandbox", base);
-    CreateDirectoryW(dir, NULL);
+    wchar_t path[MAX_PATH];
+    asb_data_dir_ensure();
     programdata_path(path, MAX_PATH, L"headless.log");
     InitializeCriticalSection(&g_log_cs);
     _wfopen_s(&g_log, path, L"w, ccs=UTF-8");
@@ -1405,7 +1400,7 @@ static int handle_request(PHTTP_REQUEST req)
             wchar_t name[256]={0}, os[32]={0}, img[MAX_PATH]={0}, tpl[256]={0};
             wchar_t user[128]={0}, pass[256]={0}, adapter[256]={0};
             wchar_t disk_directory[MAX_PATH + 1]={0};
-            wchar_t gpu_id[512]={0};
+            wchar_t gpu_id[512]={0}, unattend[MAX_PATH]={0};
             char nu[256]={0};
             if (!validate_body(body)) {
                 send_err(req->RequestId, 400, "Bad Request", "invalid_arg",
@@ -1474,6 +1469,9 @@ static int handle_request(PHTTP_REQUEST req)
             cfg.net_adapter = adapter;
             cfg.disk_directory = disk_directory;
             cfg.gpu_id = gpu_id;
+            api_json_get_string(body, L"unattendPath", unattend, MAX_PATH);
+            trim_ws(unattend);
+            cfg.unattend_path = unattend;
             if (api_json_get_int(body, L"ramMb", &iv)) cfg.ram_mb = (DWORD)iv;
             if (api_json_get_int(body, L"hddGb", &iv)) cfg.hdd_gb = (DWORD)iv;
             if (api_json_get_int(body, L"cpuCores", &iv)) cfg.cpu_cores = (DWORD)iv;

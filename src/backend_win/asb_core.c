@@ -38,6 +38,7 @@
 #include <aclapi.h>
 #include <stdarg.h>
 #include <virtdisk.h>
+#include "data_dir.h"   /* App Sandbox data folder */
 #pragma comment(lib, "virtdisk.lib")
 
 /* ---- DLL module handle (for locating iso-patch.exe, resources, etc.) ---- */
@@ -608,35 +609,29 @@ static void load_vm_state_json(VmInstance *vm)
 
 static void get_config_path(wchar_t *out, size_t out_len)
 {
-    wchar_t base[MAX_PATH];
-    if (!GetEnvironmentVariableW(L"ProgramData", base, MAX_PATH))
-        wcscpy_s(base, MAX_PATH, L"C:\\ProgramData");
-    swprintf_s(out, out_len, L"%s\\AppSandbox\\vms.cfg", base);
+    asb_data_path(out, out_len, L"vms.cfg");
 }
 
-/* Ensure the AppSandbox SSH keypair exists under %ProgramData%\AppSandbox\ssh\,
+/* Ensure the AppSandbox SSH keypair exists under <data folder>\ssh\,
    creating an ed25519 pair (via the system ssh-keygen) if absent, and return its
    public-key line in pubkey_out (newline-trimmed). ed25519 keeps the public key
    short enough to fit the agent's command buffer. The private key stays host-side
    so clients can connect with `ssh -i id_appsandbox`. Returns TRUE on success. */
 static BOOL ensure_appsandbox_ssh_key(wchar_t *pubkey_out, int cap)
 {
-    wchar_t base[MAX_PATH], ssh_dir[MAX_PATH], priv[MAX_PATH], pub[MAX_PATH];
+    wchar_t ssh_dir[MAX_PATH], priv[MAX_PATH], pub[MAX_PATH];
     char line[1024] = {0};
     FILE *f = NULL;
 
     if (cap > 0) pubkey_out[0] = 0;
-    if (!GetEnvironmentVariableW(L"ProgramData", base, MAX_PATH))
-        wcscpy_s(base, MAX_PATH, L"C:\\ProgramData");
-    swprintf_s(ssh_dir, MAX_PATH, L"%s\\AppSandbox\\ssh", base);
+    asb_data_path(ssh_dir, MAX_PATH, L"ssh");
     swprintf_s(priv, MAX_PATH, L"%s\\id_appsandbox", ssh_dir);
     swprintf_s(pub,  MAX_PATH, L"%s\\id_appsandbox.pub", ssh_dir);
 
     if (GetFileAttributesW(pub) == INVALID_FILE_ATTRIBUTES) {
-        wchar_t dir1[MAX_PATH], sysdir[MAX_PATH], keygen[MAX_PATH], cmdline[1280];
+        wchar_t sysdir[MAX_PATH], keygen[MAX_PATH], cmdline[1280];
         STARTUPINFOW si; PROCESS_INFORMATION pi;
-        swprintf_s(dir1, MAX_PATH, L"%s\\AppSandbox", base);
-        CreateDirectoryW(dir1, NULL);
+        asb_data_dir_ensure();
         CreateDirectoryW(ssh_dir, NULL);
         DeleteFileW(priv);   /* avoid ssh-keygen's interactive overwrite prompt on a partial key */
         GetSystemDirectoryW(sysdir, MAX_PATH);
@@ -1061,12 +1056,7 @@ static void scan_templates(void)
     /* Retain registered templates while external storage is unavailable, and
        discover unregistered folders in the template library. */
 
-    {
-        wchar_t base_dir[MAX_PATH];
-        if (!GetEnvironmentVariableW(L"ProgramData", base_dir, MAX_PATH))
-            wcscpy_s(base_dir, MAX_PATH, L"C:\\ProgramData");
-        swprintf_s(tpl_base, MAX_PATH, L"%s\\AppSandbox\\templates", base_dir);
-    }
+    asb_data_path(tpl_base, MAX_PATH, L"templates");
 
     swprintf_s(pattern, MAX_PATH, L"%s\\*", tpl_base);
     hFind = FindFirstFileW(pattern, &fd);
@@ -1610,6 +1600,17 @@ static DWORD WINAPI vhdx_create_thread(LPVOID param)
             wcscpy_s(args->error_msg, 512, L"Failed to generate template unattend.xml");
             goto done;
         }
+    } else if (args->config.unattend_path[0] != L'\0') {
+        /* User-supplied answer file: stage it verbatim as Panther\unattend.xml.
+           The image is already applied, so Setup runs its specialize and
+           oobeSystem passes; any windowsPE pass in it is ignored. */
+        if (!CopyFileW(args->config.unattend_path, file_path, FALSE)) {
+            args->result = HRESULT_FROM_WIN32(GetLastError());
+            swprintf_s(args->error_msg, 512, L"Failed to copy answer file %s (error %lu)",
+                       args->config.unattend_path, GetLastError());
+            goto done;
+        }
+        SetFileAttributesW(file_path, FILE_ATTRIBUTE_NORMAL);
     } else {
         if (!generate_unattend_vhdx(file_path, args->config.name, args->config.admin_user,
                                      args->config.admin_pass, args->config.test_mode, L"en-US",
@@ -1624,9 +1625,16 @@ static DWORD WINAPI vhdx_create_thread(LPVOID param)
     swprintf_s(file_path, MAX_PATH, L"%s\\setup.cmd", staging);
     generate_vhdx_setup_cmd(file_path, args->config.network_mode == NET_NAT);
 
-    /* Generate SetupComplete.cmd */
+    /* Generate SetupComplete.cmd. A custom answer file has no FirstLogonCommand
+       for setup.cmd, so SetupComplete.cmd installs the guest agent itself. */
     swprintf_s(file_path, MAX_PATH, L"%s\\SetupComplete.cmd", staging);
     generate_vhdx_setupcomplete(file_path, args->config.ssh_enabled);
+    if (args->config.unattend_path[0] != L'\0' &&
+        !append_custom_unattend_agent_setup(file_path, args->config.network_mode == NET_NAT)) {
+        args->result = E_FAIL;
+        wcscpy_s(args->error_msg, 512, L"Failed to prepare SetupComplete.cmd for the answer file");
+        goto done;
+    }
 
     /* Determine res_dir */
     GetModuleFileNameW(g_dll_module, exe_dir, MAX_PATH);
@@ -1720,7 +1728,7 @@ static DWORD WINAPI vhdx_create_thread(LPVOID param)
                         } else if (strncmp(line, "LANG:", 5) == 0) {
                             MultiByteToWideChar(CP_ACP, 0, line + 5, -1, args->language, 32);
                             asb_log(L"Detected ISO language: %s", args->language);
-                            if (!args->config.is_template) {
+                            if (!args->config.is_template && args->config.unattend_path[0] == L'\0') {
                                 wchar_t unattend_path[MAX_PATH];
                                 wchar_t stg[MAX_PATH];
                                 swprintf_s(stg, MAX_PATH, L"%s\\_vhdx_staging", args->vhdx_dir);
@@ -3190,13 +3198,8 @@ ASB_API void asb_detach(void)
 
 ASB_API void asb_default_disk_directory(wchar_t *out, size_t out_len)
 {
-    wchar_t base[MAX_PATH];
-    DWORD n;
     if (!out || !out_len) return;
-    n = GetEnvironmentVariableW(L"ProgramData", base, MAX_PATH);
-    if (!n || n >= MAX_PATH)
-        wcscpy_s(base, MAX_PATH, L"C:\\ProgramData");
-    _snwprintf_s(out, out_len, _TRUNCATE, L"%s\\AppSandbox", base);
+    asb_data_dir(out, out_len);
 }
 
 /* Each selected location receives an exclusive VM-named child, so cleanup
@@ -3547,6 +3550,8 @@ ASB_API HRESULT asb_vm_create_with_id(const AsbVmConfig *config, AsbVmId *create
     }
     is_template_create = config->is_template;
     cfg.is_template = is_template_create;
+    if (config->unattend_path && config->unattend_path[0])
+        wcscpy_s(cfg.unattend_path, MAX_PATH, config->unattend_path);
 
     /* Defaults */
     DWORD minimum_hdd=_wcsicmp(cfg.os_type,L"Linux")==0?ASB_API_MIN_LINUX_HDD_GB:ASB_API_MIN_HDD_GB;
@@ -3605,6 +3610,30 @@ ASB_API HRESULT asb_vm_create_with_id(const AsbVmConfig *config, AsbVmId *create
             asb_log(L"Error: Linux requires an ISO path.");
             return E_INVALIDARG;
         }
+    }
+
+    /* Custom answer file: only for a Windows VM installed from an ISO (the
+       VHDX-first path). Templates need AppSandbox's sysprep answer file, and
+       template instances use a post-sysprep file of their own. */
+    if (cfg.unattend_path[0] != L'\0') {
+        const wchar_t *error = NULL;
+        DWORD attrs = GetFileAttributesW(cfg.unattend_path);
+        if (_wcsicmp(cfg.os_type, L"Windows") != 0)
+            error = L"A custom answer file can only be used with a Windows guest.";
+        else if (is_template_create)
+            error = L"A custom answer file cannot be used to build a template.";
+        else if (from_template || cfg.image_path[0] == L'\0')
+            error = L"A custom answer file needs a Windows ISO, not a template.";
+        else if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY))
+            error = L"The answer file was not found.";
+        else if (!unattend_file_looks_valid(cfg.unattend_path))
+            error = L"The answer file is not a Windows unattend XML file.";
+        if (error) {
+            asb_log(L"Error: %s (%s)", error, cfg.unattend_path);
+            asb_alert(error);
+            return E_INVALIDARG;
+        }
+        asb_log(L"Using custom answer file: %s", cfg.unattend_path);
     }
 
     if (cfg.image_path[0] != L'\0')
@@ -3707,7 +3736,8 @@ ASB_API HRESULT asb_vm_create_with_id(const AsbVmConfig *config, AsbVmId *create
         BOOL use_vhdx_first = (!from_template &&
                                 _wcsicmp(cfg.os_type, L"Windows") == 0 &&
                                 cfg.image_path[0] != L'\0' &&
-                                (is_template_create || cfg.admin_pass[0] != L'\0'));
+                                (is_template_create || cfg.admin_pass[0] != L'\0' ||
+                                 cfg.unattend_path[0] != L'\0'));
 
         if (use_vhdx_first || from_template) {
             VhdxCreateArgs *args = NULL;

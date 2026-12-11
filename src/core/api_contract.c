@@ -298,6 +298,7 @@ static const Field fields[]={
     {L"fullscreen",API_JSON_TRUE,0},
     {L"name",API_JSON_STRING,255},{L"osType",API_JSON_STRING,31},
     {L"imagePath",API_JSON_STRING,259},{L"diskDirectory",API_JSON_STRING,259},
+    {L"unattendPath",API_JSON_STRING,259},
     {L"templateName",API_JSON_STRING,255},{L"templateId",API_JSON_STRING,25},
     {L"adminUser",API_JSON_STRING,127},{L"adminPass",API_JSON_STRING,255},
     {L"gpuId",API_JSON_STRING,511},{L"netAdapter",API_JSON_STRING,255},

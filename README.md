@@ -110,6 +110,35 @@ When your VM is running and open, right clicking its title bar will show several
 
 [Windows] You can check if the GPU-PV driver setup is working by running gpu-test.exe inside your App Sandbox Windows VM, gpu-test.exe will show a box with 6 rotating cubes, each using a different rendering engine (D3D9, D3D10, D3D11, D3D12, OpenGL and Vulkan).  If one or more fail, they will not correctly show a rotating cube for that rendering API.  [gpu-test.zip](https://github.com/jamesstringer90/appsandbox/releases/download/v0.1.2/gpu-test.zip). Note: The rendering API succeeding means that the GPU-PV worked, but sometimes games or apps are coded in such a way that they will not detect the GPU-PV system correctly and still show an error.
 
+## Custom answer file (Windows host)
+
+By default App Sandbox writes its own answer file for a Windows guest. To use your own
+`autounattend.xml`, pick it in **Answer File** in the New Sandbox dialog (or pass
+`unattendPath` to the API's `vm_create`). It works when the VM is built from a Windows ISO,
+not from a template, and it cannot be used to build a template.
+
+App Sandbox applies the image to the virtual disk itself, so your file is staged as
+`C:\Windows\Panther\unattend.xml`. Windows Setup then runs its `specialize` and
+`oobeSystem` passes, and ignores any `windowsPE` pass (disk partitioning, image
+selection). Your file must create the user account. You can leave Username/Password blank,
+or fill them in with the same account so SSH logins use it. The App Sandbox guest agent and
+drivers are still installed from `SetupComplete.cmd`.
+
+## Data folder (Windows host)
+
+App Sandbox used to keep its data (VM list `vms.cfg`, templates, SSH key, `host.json`,
+logs, WebView2 profiles and, by default, new VM disks) in `C:\ProgramData\AppSandbox`.
+Now it asks on first launch where to keep it. It asks again if that folder goes missing,
+and whenever you start it with:
+
+```
+AppSandbox.exe --choose-data-dir
+```
+
+The choice is stored in `HKLM\SOFTWARE\AppSandbox\DataDirectory`, which the headless
+daemon and the Python SDK also read. When you switch folders, App Sandbox offers to copy
+the VM list and SSH key. VM disks stay where they are.
+
 ## How to support the project
 
 Show people on Reddit, Twitter, Youtube, Tiktok or your favorite forum how you use App Sandbox to do something cool.  Even if you just mention it's one of the tools in your workflow that would be super helpful, and will bring a lot of awareness to the project!  

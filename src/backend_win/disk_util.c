@@ -1500,6 +1500,61 @@ BOOL generate_vhdx_setupcomplete(const wchar_t *output_path, BOOL ssh_enabled)
     return rc == 0;
 }
 
+BOOL unattend_file_looks_valid(const wchar_t *path)
+{
+    HANDLE h;
+    BYTE buf[8192];
+    DWORD got = 0;
+    LARGE_INTEGER size;
+    BOOL found = FALSE;
+
+    h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                    FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return FALSE;
+    /* Answer files are small; refuse anything absurd. */
+    if (!GetFileSizeEx(h, &size) || size.QuadPart <= 0 || size.QuadPart > 4 * 1024 * 1024) {
+        CloseHandle(h);
+        return FALSE;
+    }
+    if (!ReadFile(h, buf, sizeof(buf) - 2, &got, NULL)) got = 0;
+    CloseHandle(h);
+    buf[got] = 0;
+    buf[got + 1] = 0;   /* got <= sizeof(buf) - 2 */
+
+    if (got >= 2 && ((buf[0] == 0xFF && buf[1] == 0xFE) || (buf[0] == '<' && buf[1] == 0))) {
+        /* UTF-16 LE */
+        wchar_t wide[4096];
+        DWORD n = got / 2, i;
+        if (n >= ARRAYSIZE(wide)) n = ARRAYSIZE(wide) - 1;
+        for (i = 0; i < n; i++) wide[i] = (wchar_t)(buf[2 * i] | (buf[2 * i + 1] << 8));
+        wide[n] = 0;
+        found = wcsstr(wide, L"<unattend") != NULL;
+    } else {
+        found = strstr((const char *)buf, "<unattend") != NULL;
+    }
+    return found;
+}
+
+BOOL append_custom_unattend_agent_setup(const wchar_t *setupcomplete_path, BOOL nat_network)
+{
+    FILE *f;
+    int rc = 0;
+    if (_wfopen_s(&f, setupcomplete_path, L"ab") != 0 || !f)
+        return FALSE;
+    fputs(
+        "\r\n"
+        "REM ---- Custom answer file: install the AppSandbox guest agent here, because the\r\n"
+        "REM user's unattend.xml has no FirstLogonCommand that runs setup.cmd.\r\n"
+        "echo [AGENT] Installing AppSandbox agent (custom answer file)... >> \"%LOG%\"\r\n"
+        "\"%SystemRoot%\\AppSandbox\\appsandbox-agent.exe\" --install >> \"%LOG%\" 2>&1\r\n"
+        "echo [AGENT] exit code: %errorlevel% >> \"%LOG%\"\r\n",
+        f);
+    if (nat_network) rc = asb_provision_nat_setup(f);
+    if (ferror(f)) rc = -1;
+    fclose(f);
+    return rc == 0;
+}
+
 /* Find the exe directory (directory containing AppSandbox.exe) */
 static void get_exe_dir(wchar_t *out, size_t out_len)
 {

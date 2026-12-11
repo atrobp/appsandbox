@@ -138,6 +138,7 @@ window.onHostMessage = function(msg) {
         case 'log':           appendLog(msg.message); break;
         case 'hostInfo':      updateHostInfo(msg); break;
         case 'browseResult':  onBrowseResult(msg.path); break;
+        case 'browseUnattendResult': onBrowseUnattendResult(msg.path); break;
         case 'diskDirectoryBrowseResult': onDiskDirectoryBrowseResult(msg.path); break;
         case 'diskSpace':     onDiskSpace(msg); break;
         case 'vmEditResult':
@@ -484,6 +485,24 @@ function onBrowseResult(path) {
     }
 }
 
+function onBrowseUnattendResult(path) {
+    if (path) {
+        document.getElementById('unattend-path').value = path;
+        updateCreateButtons();
+    }
+}
+
+function clearUnattendPath() {
+    document.getElementById('unattend-path').value = '';
+    updateCreateButtons();
+}
+
+/* Custom answer file applies only to a Windows guest on a Windows host. */
+function selectedUnattendPath() {
+    if (hostBridge.isMac || document.getElementById('os-type').value !== 'windows11') return '';
+    return document.getElementById('unattend-path').value.trim();
+}
+
 function onDiskDirectoryBrowseResult(path) {
     if (!path || diskDirectoryBeforeEdit === null) return;
     document.getElementById('disk-directory').value = path;
@@ -558,10 +577,17 @@ function createValidationError(isTemplate) {
         return 'Templates require a Windows or macOS guest.';
     if (isTemplate && document.getElementById('template-select').value)
         return 'Select an OS image to build a new template.';
+    var unattend = selectedUnattendPath();
+    if (unattend && isTemplate)
+        return 'A custom answer file cannot be used to build a template.';
+    if (unattend && document.getElementById('image-path').value.trim() === '')
+        return 'A custom answer file needs a Windows ISO.';
+    /* With a custom answer file the account comes from that file, so the
+       username/password fields are optional (used only for SSH login). */
     var error = validateVmName(document.getElementById('vm-name').value.trim()) ||
         validateDiskDirectory(document.getElementById('disk-directory').value.trim()) ||
-        validateUsername(document.getElementById('admin-user').value.trim(), isTemplate) ||
-        validatePassword(document.getElementById('admin-pass').value);
+        (unattend ? null : validateUsername(document.getElementById('admin-user').value.trim(), isTemplate)) ||
+        (unattend ? null : validatePassword(document.getElementById('admin-pass').value));
     if (error) return error;
     if (document.getElementById('admin-pass').value !== document.getElementById('admin-confirm').value)
         return 'Passwords do not match.';
@@ -704,7 +730,8 @@ function gatherConfig() {
         adminConfirm: document.getElementById('admin-confirm').value,
         testMode:    document.getElementById('test-mode').checked,
         sshEnabled:  document.getElementById('ssh-enabled').checked,
-        sshDeployKey: document.getElementById('ssh-deploy-key').checked
+        sshDeployKey: document.getElementById('ssh-deploy-key').checked,
+        unattendPath: selectedUnattendPath() || undefined
     };
 }
 
@@ -860,6 +887,7 @@ function openCreateModal() {
     /* Reset to defaults every time the modal opens */
     document.getElementById('vm-name').value = 'MyAppSandbox';
     document.getElementById('image-path').value = '';
+    document.getElementById('unattend-path').value = '';
     document.getElementById('disk-directory').value = (lastHostInfo && lastHostInfo.defaultDiskDirectory) || '';
     revalidateDiskDirectory();
     selectTemplate('', templateDefaultLabel());

@@ -200,6 +200,15 @@ class Host:
         return Path(os.environ['ProgramData']) / 'AppSandboxDevLauncher'
 
     def support_dir(self, identity):
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r'SOFTWARE\AppSandbox') as key:
+                value, _ = winreg.QueryValueEx(key, 'DataDirectory')
+            value = os.path.expandvars(str(value)).rstrip('\\/')
+            if value:
+                return Path(value)
+        except OSError:
+            pass
         return Path(os.environ['ProgramData']) / 'AppSandbox'
 
     def require_elevation(self, identity):
