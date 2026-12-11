@@ -61,7 +61,6 @@ static inline const AsbApiGuestOs *asb_api_guest_os(const wchar_t *os_type)
     static const AsbApiGuestOs types[]={
         {L"windows11",L"Windows",L"Windows 11","Windows"},
         {L"ubuntu2604lts",L"Linux",L"Ubuntu 26.04 LTS","Linux"},
-        {L"otheros",L"Other",L"Other OS","Other"},
         {L"macos27",L"macOS",L"macOS 27","macOS"}
     };
     if (!os_type) return NULL;

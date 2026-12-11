@@ -1238,13 +1238,11 @@ static const char *validate_create(const wchar_t *name, const wchar_t *os,
                                    BOOL is_template, int ram_mb, int hdd_gb,
                                    int cpu_cores, int gpu_mode, int net_mode)
 {
-    int i, len; BOOL is_linux, is_win, is_other, all_digits, from_template;
+    int i, len; BOOL is_linux, is_win, all_digits, from_template;
 
     is_linux = (_wcsicmp(os, L"Linux") == 0);
     is_win   = (_wcsicmp(os, L"Windows") == 0);
-    is_other = (_wcsicmp(os, L"Other") == 0);
-    if (!is_linux && !is_win && !is_other)
-        return "Only Windows 11, Ubuntu 26.04 LTS and Other OS guests are supported on a Windows host.";
+    if (!is_linux && !is_win) return "Only Windows 11 and Ubuntu 26.04 LTS guests are supported on a Windows host.";
     from_template = (tpl && tpl[0] != L'\0');
 
     /* name / hostname */
@@ -1275,10 +1273,9 @@ static const char *validate_create(const wchar_t *name, const wchar_t *os,
     if (!from_template && (!img || !img[0])) return "An image (ISO) or template is required.";
     if (is_template && from_template)        return "Cannot create a template from another template.";
     if (is_template && !is_win)              return "Templates are only supported for Windows.";
-    if (is_other && from_template)           return "Other OS needs an installer ISO, not a template.";
 
     const char *resource_error=ram_mb?asb_api_validate_ram_mb(ram_mb):NULL;
-    if (!resource_error && hdd_gb) resource_error=asb_api_validate_hdd_gb(hdd_gb,is_linux||is_other);
+    if (!resource_error && hdd_gb) resource_error=asb_api_validate_hdd_gb(hdd_gb,is_linux);
     if (resource_error) return resource_error;
     if (cpu_cores != 0 && cpu_cores < 1) return "CPU cores must be at least 1.";
     if (gpu_mode < 0 || gpu_mode > 1)    return "gpuMode must be 0 (None) or 1 (Default GPU).";
@@ -1429,9 +1426,7 @@ static int handle_request(PHTTP_REQUEST req)
                 if (index<0) { send_err(req->RequestId,404,"Not Found","not_found","no such template");return 0; }
                 wcscpy_s(tpl,ARRAYSIZE(tpl),asb_template_name(index));
             }
-            /* Other OS: the account is made in the guest's own installer. */
-            if (!(_wcsicmp(os, L"Other") == 0 && !api_json_has_key(body, L"adminUser")) &&
-                !api_json_get_string(body, L"adminUser", user, ARRAYSIZE(user))) {
+            if (!api_json_get_string(body, L"adminUser", user, ARRAYSIZE(user))) {
                 const char *error = !api_json_has_key(body, L"adminUser")
                     ? "Username is required."
                     : user[0]
@@ -1442,9 +1437,7 @@ static int handle_request(PHTTP_REQUEST req)
                 send_err(req->RequestId, 400, "Bad Request", "invalid_arg", error);
                 return 0;
             }
-            /* Other OS: the account is made in the guest's own installer. */
-            if (!(_wcsicmp(os, L"Other") == 0 && !api_json_has_key(body, L"adminPass")) &&
-                !api_json_get_string(body, L"adminPass", pass, ARRAYSIZE(pass))) {
+            if (!api_json_get_string(body, L"adminPass", pass, ARRAYSIZE(pass))) {
                 const char *error = !api_json_has_key(body, L"adminPass")
                     ? "Password is required."
                     : pass[0]

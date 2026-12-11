@@ -75,19 +75,8 @@
                 <select id="os-type" onchange="applyOsTypeUI()">
                     <option value="windows11" selected>Windows 11</option>
                     <option value="ubuntu2604lts">Ubuntu 26.04 LTS</option>
-                    <option value="otheros">Other OS (install it yourself)</option>
                     <option value="macos27">macOS 27</option>
                 </select>
-            </div>
-
-            <div class="other-os-note other-only" style="display:none">
-                Boots any installer ISO (Linux Mint, Fedora, Arch, Debian...) on a blank disk.
-                You install it yourself in the VM window, which opens when the VM starts, then
-                restart from inside the VM. On Linux, install with GPU None, then run
-                <code>install.sh</code> from the <b>ASB_TOOLS</b> disc in the VM (needs internet) and
-                restart: the VM moves to the App Sandbox window, with sound, shared clipboard and
-                window resizing. For GPU acceleration, then set GPU to Default GPU in Edit and
-                start apps with <code>appsandbox-gpu &lt;app&gt;</code>.
             </div>
 
             <label for="vm-name">VM Name:</label>
@@ -164,14 +153,14 @@
                 <select id="net-adapter"></select>
             </div>
 
-            <label class="hide-for-other">Username:</label>
-            <div class="cred-row hide-for-other">
+            <label>Username:</label>
+            <div class="cred-row">
                 <input type="text" id="admin-user" value="user" class="input-md" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" required>
                 <span class="field-warn" id="admin-user-warn"></span>
             </div>
 
-            <label class="hide-for-other">Password:</label>
-            <div class="cred-row hide-for-other">
+            <label>Password:</label>
+            <div class="cred-row">
                 <input type="password" id="admin-pass" value="test123" required>
                 <label>Confirm:</label>
                 <input type="password" id="admin-confirm" value="test123" required>
@@ -179,8 +168,8 @@
                 <span class="field-warn" id="admin-pass-warn"></span>
             </div>
 
-            <label class="hide-for-other">Options:</label>
-            <div class="form-row hide-for-other">
+            <label>Options:</label>
+            <div class="form-row">
                 <label class="needs-windows" title="Disable Secure Boot and enable test-signing (required to load the test-signed guest drivers)"><input type="checkbox" id="test-mode"> Test Mode</label>
                 <label title="Exposes the VM's sshd on a host-loopback port, tunnelled over vsock"><input type="checkbox" id="ssh-enabled" onchange="onSshToggle()"> SSH Server</label>
                 <label title="Deploy the AppSandbox SSH public key so you can connect with key auth (requires SSH Server)"><input type="checkbox" id="ssh-deploy-key" disabled> Deploy SSH key</label>

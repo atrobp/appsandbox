@@ -75,7 +75,7 @@ if (hostBridge.isMac) {
  * Windows host: macOS unavailable (Apple Virtualization is Mac-only).
  * macOS host:   Linux unavailable (Windows IS supported — QEMU+ivshmem). */
 {
-    var unavailable = hostBridge.isMac ? ['ubuntu2604lts', 'otheros'] : ['macos27'];
+    var unavailable = hostBridge.isMac ? ['ubuntu2604lts'] : ['macos27'];
     unavailable.forEach(function(v) {
         var opt = document.querySelector('#os-type option[value="' + v + '"]');
         if (opt) opt.remove();
@@ -87,7 +87,6 @@ function applyOsTypeUI() {
     var osType = document.getElementById('os-type').value;
     var isWindows = osType === 'windows11';
     var isLinux = osType === 'ubuntu2604lts';
-    var isOther = osType === 'otheros';
     var selected = currentTemplates.find(function(t) { return t.name === document.getElementById('template-select').value; });
     if (selected && selected.osType !== osType) selectTemplate('', templateDefaultLabel());
     modal.querySelectorAll('.templates-supported').forEach(function(el) {
@@ -107,14 +106,7 @@ function applyOsTypeUI() {
        guest on EITHER host (a Windows-on-Mac VM uses it too), hidden otherwise. */
     for (var w = 0; w < needsWindows.length; w++) needsWindows[w].style.display = isWindows ? '' : 'none';
     /* ISO picker shows for both Windows and Linux now. */
-    for (var j = 0; j < needsIso.length; j++) needsIso[j].style.display = (isWindows || isLinux || isOther) ? '' : 'none';
-    /* Other OS: manual install, so no account or App Sandbox options. */
-    modal.querySelectorAll('.hide-for-other').forEach(function(el) { el.style.display = isOther ? 'none' : ''; });
-    modal.querySelectorAll('.other-only').forEach(function(el) { el.style.display = isOther ? '' : 'none'; });
-    applyOtherOsNetwork(isOther);
-    /* Install Other OS without the GPU: with it attached, Xorg login screens
-       fail until the Tools disc installer has run (see README). */
-    if (isOther) setGpuSelection('gpu-mode', { gpuMode: 0, gpuId: '' });
+    for (var j = 0; j < needsIso.length; j++) needsIso[j].style.display = (isWindows || isLinux) ? '' : 'none';
     document.getElementById('macos-image-source').style.display = osType === 'macos27' ? '' : 'none';
     /* Linux distribution dropdown is dormant — kept in the DOM but always
        hidden so the cloud-image code path can be revived without
@@ -130,22 +122,6 @@ function applyOsTypeUI() {
     revalidateUsername();
     revalidatePassword();
     updateCreateButtons();
-}
-
-/* Other OS has no agent to set NAT's static address, so offer only the
-   DHCP networks and default to External (bridged; Internal is host-only). */
-function applyOtherOsNetwork(isOther) {
-    var net = document.getElementById('net-mode');
-    if (!net) return;
-    var nat = net.querySelector('option[value="1"]');
-    if (nat) {
-        nat.disabled = isOther;
-        nat.hidden = isOther;
-    }
-    if (isOther && net.value === '1') net.value = '2';
-    else if (!isOther && net.value === '2' && net.dataset.otherDefault === '1') net.value = '1';
-    net.dataset.otherDefault = (isOther && net.value === '2') ? '1' : '';
-    onNetModeChange();
 }
 
 /* Unified dispatch. Native code on either platform calls
@@ -566,8 +542,7 @@ function selectTemplate(value, label) {
 }
 
 function updateDiskMinimum() {
-    var os = document.getElementById('os-type').value;
-    var minimum = (os === 'ubuntu2604lts' || os === 'otheros') ? 40 : 64;
+    var minimum = document.getElementById('os-type').value === 'ubuntu2604lts' ? 40 : 64;
     var template = currentTemplates.find(function(t) { return t.id === selectedTemplateId; });
     if (template && template.hddGb) minimum = Math.max(minimum, template.hddGb);
     var disk = document.getElementById('hdd-size');
@@ -705,27 +680,19 @@ function createValidationError(isTemplate) {
         return 'Templates require a Windows or macOS guest.';
     if (isTemplate && document.getElementById('template-select').value)
         return 'Select an OS image to build a new template.';
-    if (osType === 'otheros') {
-        if (isTemplate) return 'Templates require a Windows or macOS guest.';
-        var otherError = validateVmName(document.getElementById('vm-name').value.trim()) ||
-            validateDiskDirectory(document.getElementById('disk-directory').value.trim());
-        if (otherError) return otherError;
-    }
-    var unattend = osType === 'otheros' ? '' : selectedUnattendPath();
+    var unattend = selectedUnattendPath();
     if (unattend && isTemplate)
         return 'A custom answer file cannot be used to build a template.';
     if (unattend && document.getElementById('image-path').value.trim() === '')
         return 'A custom answer file needs a Windows ISO.';
     /* With a custom answer file the account comes from that file, so the
        username/password fields are optional (used only for SSH login). */
-    var noAccount = osType === 'otheros' || !!unattend;
     var error = validateVmName(document.getElementById('vm-name').value.trim()) ||
         validateDiskDirectory(document.getElementById('disk-directory').value.trim()) ||
-        (noAccount ? null : validateUsername(document.getElementById('admin-user').value.trim(), isTemplate)) ||
-        (noAccount ? null : validatePassword(document.getElementById('admin-pass').value));
+        (unattend ? null : validateUsername(document.getElementById('admin-user').value.trim(), isTemplate)) ||
+        (unattend ? null : validatePassword(document.getElementById('admin-pass').value));
     if (error) return error;
-    if (osType !== 'otheros' &&
-        document.getElementById('admin-pass').value !== document.getElementById('admin-confirm').value)
+    if (document.getElementById('admin-pass').value !== document.getElementById('admin-confirm').value)
         return 'Passwords do not match.';
 
     var numericFields = [
@@ -845,7 +812,6 @@ function gatherConfig() {
     /* Same ISO-picker path for Windows and Linux. The cloud-image
        Linux-version dropdown is dormant (see applyOsTypeUI). */
     var imagePath = osType === 'macos27' ? undefined : document.getElementById('image-path').value.trim();
-    var other = osType === 'otheros';
     return {
         name:        document.getElementById('vm-name').value.trim(),
         osType:      osType,
@@ -862,13 +828,13 @@ function gatherConfig() {
         gpuId:       gpu.gpuId,
         networkMode: hostBridge.isMac ? 1 : parseInt(document.getElementById('net-mode').value),
         netAdapter:  hostBridge.isMac ? '' : document.getElementById('net-adapter').value,
-        adminUser:   other ? '' : document.getElementById('admin-user').value.trim(),
-        adminPass:   other ? '' : document.getElementById('admin-pass').value,
-        adminConfirm: other ? '' : document.getElementById('admin-confirm').value,
-        testMode:    other ? false : document.getElementById('test-mode').checked,
-        sshEnabled:  other ? false : document.getElementById('ssh-enabled').checked,
-        sshDeployKey: other ? false : document.getElementById('ssh-deploy-key').checked,
-        unattendPath: other ? undefined : (selectedUnattendPath() || undefined)
+        adminUser:   document.getElementById('admin-user').value.trim(),
+        adminPass:   document.getElementById('admin-pass').value,
+        adminConfirm: document.getElementById('admin-confirm').value,
+        testMode:    document.getElementById('test-mode').checked,
+        sshEnabled:  document.getElementById('ssh-enabled').checked,
+        sshDeployKey: document.getElementById('ssh-deploy-key').checked,
+        unattendPath: selectedUnattendPath() || undefined
     };
 }
 
@@ -896,8 +862,6 @@ function validateVmName(name) {
     var osType = osSelect ? osSelect.value : 'windows11';
     if (osType === 'macos27') {
         if (name.length > 63) return 'VM name cannot exceed 63 characters (macOS LocalHostName limit).';
-    } else if (osType === 'otheros') {
-        if (name.length > 63) return 'VM name cannot exceed 63 characters.';
     } else if (osType === 'ubuntu2604lts') {
         if (name.length > 63) return 'VM name cannot exceed 63 characters (Ubuntu hostname limit).';
         if (/[A-Z]/.test(name)) return 'Ubuntu hostname must be lowercase.';
@@ -1223,9 +1187,7 @@ function buildRowCells(vm, i, statusTd) {
             ? 'VM is not running'
             : (vm.agentOnline
                 ? 'In-VM agent is connected — host can manage the guest'
-                : (vm.osType === 'otheros'
-                    ? 'In-VM agent is not connected (install it from the ASB_TOOLS disc)'
-                    : 'In-VM agent is not connected')));
+                : 'In-VM agent is not connected'));
     if (!vm.isTemplate)
         agentTd.title += '\nAgent version: ' + (vm.agentVersion || 'Unknown');
 
@@ -1477,10 +1439,6 @@ function openEditVmModal(idx) {
     document.getElementById('edit-hdd-size').value = vm.hddGb;
     document.getElementById('edit-hdd-size').min = vm.hddGb;
     setGpuSelection('edit-gpu-mode', vm);
-    /* Other OS: no agent to set NAT's static address, so hide NAT. */
-    var other = vm.osType === 'otheros';
-    var editNat = document.querySelector('#edit-net-mode option[value="1"]');
-    if (editNat) { editNat.disabled = other; editNat.hidden = other; }
     document.getElementById('edit-net-mode').value = String(vm.networkMode);
     setEditAdapter(vm.netAdapter);
     onNetModeChange('edit-');

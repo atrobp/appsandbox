@@ -50,9 +50,6 @@ On a Windows host it adds:
   See [Data folder](#data-folder-windows-host).
 - **Setups.** Keep several data folders, each with its own VM list, and switch between them
   from the **Setup** button. Each setup shows which VMs it holds.
-- **Other OS.** Install Linux Mint, Fedora, Arch, Debian or another OS from its own installer
-  ISO. Linux guests get the App Sandbox window (sound, shared clipboard, resizing) and GPU
-  acceleration from a tools disc. See [Other OS](#other-os-windows-host).
 - **Builds and releases from GitHub Actions.** See
   [Building and releasing](#building-and-releasing-this-fork).
 
@@ -165,70 +162,6 @@ deletes files. The list is stored under `HKLM\SOFTWARE\AppSandbox\Setups`.
 The choice is stored in `HKLM\SOFTWARE\AppSandbox\DataDirectory`, which the headless
 daemon and the Python SDK also read. When you switch folders, App Sandbox offers to copy
 the VM list and SSH key. VM disks stay where they are.
-
-## Other OS (Windows host)
-
-Pick **Other OS (install it yourself)** as the OS Type to run an OS App Sandbox doesn't set
-up for you, such as Linux Mint, Fedora, Arch, Debian or Pop!_OS. Choose its installer ISO,
-then create the VM.
-
-- The VM boots the ISO on a blank disk, and its window opens by itself. Install the OS there
-  the way you would on a PC. You create the user account in the OS's own installer.
-- When the installer finishes, restart from inside the VM. It boots the installed system
-  from the disk. The installer ISO stays attached as a DVD drive.
-- Networking defaults to **External**: the VM joins your network like another device and
-  gets its address and internet from your router. NAT is not offered, because it needs the
-  App Sandbox agent to set the address, and **Internal** is host-only (no internet). Some
-  Wi-Fi adapters can't be bridged; use Ethernet if External gets no connection.
-- With a GPU attached, the Hyper-V display comes up as a second display card, which stops
-  Xorg-based login screens (LightDM on Linux Mint, for example) from starting. Install the
-  OS with **GPU: None**, run the Tools disc installer (it fixes this on every boot), then
-  turn the GPU on.
-- Secure Boot is off, so any installer boots, and so do the GPU kernel module and other
-  unsigned drivers.
-
-### App Sandbox window and GPU acceleration (Linux guests)
-
-Other OS VMs also get a second disc, **ASB_TOOLS**. App Sandbox builds it the first time
-you create an Other OS VM (it downloads the pinned Linux guest sources), keeps it in the
-data folder's `guest-tools` folder, and inserts it into the VM when it is ready.
-
-1. Create the VM with **GPU: None**, install your distribution and log in. The VM needs
-   internet access.
-2. Open a terminal and run the installer from the disc:
-   ```
-   sudo bash /run/media/$USER/ASB_TOOLS/install.sh    # Fedora, Arch, openSUSE
-   sudo bash /media/$USER/ASB_TOOLS/install.sh        # Debian, Ubuntu, Mint
-   ```
-   It uses apt, dnf, pacman or zypper to install build tools and kernel headers, builds
-   the `dxgkrnl` GPU module and the `asb_drm` virtual screen with DKMS (so they are rebuilt
-   after kernel updates), installs the App Sandbox agent with its display, input, sound and
-   clipboard services, and sets up Microsoft's D3D12 libraries and Mesa's D3D12 driver.
-3. Restart the VM from inside it and log in. App Sandbox switches from the basic window to
-   its own window, like Ubuntu VMs: right-click the title bar to match the window size, go
-   full screen, mute sound or send keyboard shortcuts to the VM. The clipboard is shared.
-4. Stop the VM, set **GPU: Default GPU** in Edit, start it, then start apps on the host GPU with `appsandbox-gpu <program>`, for
-   example `appsandbox-gpu glxinfo -B`. For Steam games, set the launch options to
-   `appsandbox-gpu %command%`.
-
-Only apps started with `appsandbox-gpu` render on the host GPU. The desktop itself keeps
-its normal driver, because its compositor can't show D3D12 buffers on the VM display. Once
-the agent is installed, App Sandbox's Shutdown button works too. Without it, shut down from
-inside the VM or use Force Stop. The installer log is `/var/log/appsandbox-install.log`.
-
-The GPU module is built against your distribution's kernel. A very new kernel can be ahead
-of what the module supports; the installer says so if the build fails.
-
-The basic window keeps showing Hyper-V's own screen (boot messages and the text console),
-so if the App Sandbox window ever stays empty, open the VM with Connect before logging in,
-or check `journalctl -u appsandbox-display`. On X11 desktops (Cinnamon, MATE, Xfce) a small
-helper, `appsandbox-x11-resize`, applies the window size; GNOME does it by itself. KDE
-Plasma on Wayland may show the Hyper-V screen as a second monitor.
-
-Without the Tools disc installer, the VM keeps the basic window, without sound, clipboard
-or resizing; most Linux desktops let you pick a larger resolution in their display
-settings. Not available for Other OS: SSH, file transfers and the API's screenshots and
-input.
 
 ## Building and releasing (this fork)
 

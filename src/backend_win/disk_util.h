@@ -102,10 +102,6 @@ BOOL unattend_file_looks_valid(const wchar_t *path);
    FirstLogonCommand that runs AppSandbox's setup.cmd. */
 BOOL append_custom_unattend_agent_setup(const wchar_t *setupcomplete_path, BOOL nat_network);
 
-/* Build an ISO (ISO 9660 + Joliet + UDF) from a folder tree. */
-HRESULT iso_create_from_dir_udf(const wchar_t *iso_path, const wchar_t *dir,
-                                const wchar_t *volume_label);
-
 /* Generate staging manifest for iso-patch --stage.
    Writes tab-separated source\tdest lines for all files to pre-stage on the VHDX.
    gpu_shares may be NULL if no GPU.

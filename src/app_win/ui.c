@@ -798,82 +798,6 @@ static void do_connect_idd(int idx)
    automatic RDP -> IDD switching handlers (WM_VM_AGENT_ONLINE,
    WM_VM_HYPERV_VIDEO_OFF) keep using the per-display functions so they
    can close one without re-opening the other. */
-static BOOL vm_is_other_os(const VmInstance *vm)
-{
-    return vm && _wcsicmp(vm->os_type, L"Other") == 0;
-}
-
-/* Other OS VMs start on the RDP basic session: it shows the installer and
-   boot messages with no guest software. It opens on its own once vmwp.exe
-   has created the VM's pipe, once per run; closing the window keeps it
-   closed until Connect. Once the Tools disc's services are installed and
-   the agent reports the guest's screen ready (idd_status:ok), the VM moves
-   to the App Sandbox (IDD) window, once per run, like Ubuntu VMs. */
-#define OTHER_DISPLAY_TIMER_ID 0xA5D1
-static UINT64 g_other_auto_opened[ASB_MAX_VMS];
-static UINT64 g_other_idd_switched[ASB_MAX_VMS];
-
-static BOOL other_idd_ready(const VmInstance *v)
-{
-    return v && v->running && v->agent_online && v->idd_ready;
-}
-
-/* Remember v in a per-run id list; FALSE if it was already there. */
-static BOOL other_mark_once(UINT64 *ids, const VmInstance *v)
-{
-    int j, free_slot = -1;
-    for (j = 0; j < ASB_MAX_VMS; j++) {
-        if (ids[j] == v->unique_id) return FALSE;
-        if (!ids[j] && free_slot < 0) free_slot = j;
-    }
-    if (free_slot >= 0) ids[free_slot] = v->unique_id;
-    return TRUE;
-}
-
-static BOOL auto_open_other_displays(void)
-{
-    BOOL waiting = FALSE;
-    int i, j, count = asb_vm_count();
-    for (j = 0; j < ASB_MAX_VMS; j++) {
-        VmInstance *v = g_other_auto_opened[j] ? asb_find_vm_by_id(g_other_auto_opened[j]) : NULL;
-        if (!v || !v->running) g_other_auto_opened[j] = 0;
-        v = g_other_idd_switched[j] ? asb_find_vm_by_id(g_other_idd_switched[j]) : NULL;
-        if (!v || !v->running) g_other_idd_switched[j] = 0;
-    }
-    for (i = 0; i < count && i < ASB_MAX_VMS; i++) {
-        VmInstance *v = asb_vm_instance(asb_vm_get(i));
-        wchar_t pipe[300];
-        BOOL opened = FALSE;
-        int free_slot = -1;
-        if (!vm_is_other_os(v) || !v->running || v->display_suppressed || v->shutdown_requested)
-            continue;
-        if (other_idd_ready(v)) {
-            if (other_mark_once(g_other_idd_switched, v)) {
-                other_mark_once(g_other_auto_opened, v);
-                if (g_displays[i] && vm_display_is_open(g_displays[i])) {
-                    ui_log(L"Screen ready - switching \"%s\" to the App Sandbox window.", v->name);
-                    safe_destroy_rdp(i);
-                }
-                if (!g_idd_displays[i]) do_connect_idd(i);
-            }
-            continue;
-        }
-        for (j = 0; j < ASB_MAX_VMS; j++) {
-            if (g_other_auto_opened[j] == v->unique_id) opened = TRUE;
-            else if (!g_other_auto_opened[j] && free_slot < 0) free_slot = j;
-        }
-        if (opened || (g_displays[i] && vm_display_is_open(g_displays[i]))) continue;
-        swprintf_s(pipe, 300, L"\\\\.\\pipe\\%s.BasicSession", v->name);
-        if (!WaitNamedPipeW(pipe, 0) && GetLastError() == ERROR_FILE_NOT_FOUND) {
-            waiting = TRUE;   /* vmwp.exe hasn't created it yet */
-            continue;
-        }
-        if (free_slot >= 0) g_other_auto_opened[free_slot] = v->unique_id;
-        do_connect_rdp(i);
-    }
-    return waiting;
-}
-
 static void do_connect_vm(int idx)
 {
     VmInstance *vm;
@@ -882,11 +806,6 @@ static void do_connect_vm(int idx)
     vm = asb_vm_instance(asb_vm_get(idx));
     if (!vm || !vm->running) return;
     asb_vm_set_display_suppressed((AsbVm)vm, FALSE);
-    if (vm_is_other_os(vm) && !other_idd_ready(vm)) {
-        if (g_displays[idx] && vm_display_is_open(g_displays[idx])) return;
-        do_connect_rdp(idx);
-        return;
-    }
     /* Direct ISO->VHDX flow boots straight into the configured rootfs with
        IDD live from the start, so the RDP fallback window is no longer
        needed. do_connect_rdp() + vm_display.c stay on disk as reference
@@ -1397,15 +1316,6 @@ static void handle_webview2_message(const wchar_t *json)
     } else if (wcscmp(action, L"shutdownVm") == 0) {
         int idx;
         if (json_vm_index(json, &idx)) {
-            VmInstance *target = asb_vm_instance(asb_vm_get(idx));
-            if (vm_is_other_os(target) && !target->agent_online) {
-                /* No agent to ask: keep the window open so the user can shut
-                   down from the guest's own menu. */
-                ui_show_alert(L"The App Sandbox agent is not running in this VM, so it cannot be shut down from here. "
-                              L"Shut it down from inside the VM, or use Force Stop. "
-                              L"Installing the App Sandbox Tools disc in the VM adds the agent.");
-                return;
-            }
             safe_destroy_rdp(idx);
             safe_destroy_idd(idx);
             asb_vm_shutdown(asb_vm_get(idx));
@@ -1887,19 +1797,10 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         DestroyWindow(hwnd);
         return 0;
 
-    case WM_TIMER:
-        if (wp == OTHER_DISPLAY_TIMER_ID) {
-            reconcile_displays();
-            if (!auto_open_other_displays()) KillTimer(hwnd, OTHER_DISPLAY_TIMER_ID);
-            return 0;
-        }
-        break;
-
     case WM_CORE_CHANGED:
         InterlockedExchange(&g_refresh_pending, 0);
         if (g_command_depth || asb_api_busy()) return 0;
         reconcile_displays();
-        if (auto_open_other_displays()) SetTimer(hwnd, OTHER_DISPLAY_TIMER_ID, 1000, NULL);
         send_vm_list();
         send_templates();
         return 0;
@@ -1908,10 +1809,7 @@ static LRESULT CALLBACK main_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     {
         reconcile_displays();
         VmInstance *inst = asb_find_vm_by_id((UINT64)lp);
-        /* Other OS switches to IDD from auto_open_other_displays, once the
-           agent reports the guest's screen ready (not merely agent online). */
-        if (inst && !vm_is_other_os(inst) && inst->running && inst->agent_online &&
-            !inst->display_suppressed && !inst->shutdown_requested) {
+        if (inst && inst->running && inst->agent_online && !inst->display_suppressed && !inst->shutdown_requested) {
             int i, count = asb_vm_count();
             for (i = 0; i < count; i++) {
                 if (asb_vm_instance(asb_vm_get(i)) != inst) continue;

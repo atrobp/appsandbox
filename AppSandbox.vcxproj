@@ -103,7 +103,6 @@
     <PostBuildEvent>
       <Command>xcopy /Y /I /E "$(SolutionDir)release\resources" "$(OutDir)resources"
 xcopy /Y /I /E "$(SolutionDir)web" "$(OutDir)web"
-xcopy /Y /I "$(SolutionDir)tools\linux\other-os\*" "$(OutDir)resources\other-os\"
 xcopy /Y "$(SolutionDir)vendor\webview2\arm64\WebView2Loader.dll" "$(OutDir)."
 xcopy /Y /I "$(SolutionDir)tools\win-mesa-gl\prebuilt\arm64\*.dll" "$(OutDir)resources\win-mesa-gl\"
 </Command>
@@ -131,7 +130,6 @@ xcopy /Y /I "$(SolutionDir)tools\win-mesa-gl\prebuilt\arm64\*.dll" "$(OutDir)res
     <PostBuildEvent>
       <Command>xcopy /Y /I /E "$(SolutionDir)release\resources" "$(OutDir)resources"
 xcopy /Y /I /E "$(SolutionDir)web" "$(OutDir)web"
-xcopy /Y /I "$(SolutionDir)tools\linux\other-os\*" "$(OutDir)resources\other-os\"
 xcopy /Y "$(SolutionDir)vendor\webview2\x64\WebView2Loader.dll" "$(OutDir)."
 xcopy /Y /I "$(SolutionDir)tools\win-mesa-gl\prebuilt\x64\*.dll" "$(OutDir)resources\win-mesa-gl\"
 </Command>
@@ -163,7 +161,6 @@ xcopy /Y /I "$(SolutionDir)tools\win-mesa-gl\prebuilt\x64\*.dll" "$(OutDir)resou
     <PostBuildEvent>
       <Command>xcopy /Y /I /E "$(SolutionDir)release\resources" "$(OutDir)resources"
 xcopy /Y /I /E "$(SolutionDir)web" "$(OutDir)web"
-xcopy /Y /I "$(SolutionDir)tools\linux\other-os\*" "$(OutDir)resources\other-os\"
 xcopy /Y "$(SolutionDir)vendor\webview2\arm64\WebView2Loader.dll" "$(OutDir)."
 xcopy /Y /I "$(SolutionDir)tools\win-mesa-gl\prebuilt\arm64\*.dll" "$(OutDir)resources\win-mesa-gl\"
 </Command>
@@ -195,7 +192,6 @@ xcopy /Y /I "$(SolutionDir)tools\win-mesa-gl\prebuilt\arm64\*.dll" "$(OutDir)res
     <PostBuildEvent>
       <Command>xcopy /Y /I /E "$(SolutionDir)release\resources" "$(OutDir)resources"
 xcopy /Y /I /E "$(SolutionDir)web" "$(OutDir)web"
-xcopy /Y /I "$(SolutionDir)tools\linux\other-os\*" "$(OutDir)resources\other-os\"
 xcopy /Y "$(SolutionDir)vendor\webview2\x64\WebView2Loader.dll" "$(OutDir)."
 xcopy /Y /I "$(SolutionDir)tools\win-mesa-gl\prebuilt\x64\*.dll" "$(OutDir)resources\win-mesa-gl\"
 </Command>

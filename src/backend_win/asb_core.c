@@ -39,8 +39,6 @@
 #include <stdarg.h>
 #include <virtdisk.h>
 #include "data_dir.h"   /* App Sandbox data folder */
-
-static BOOL is_other_os(const wchar_t *os_type);
 #pragma comment(lib, "virtdisk.lib")
 
 /* ---- DLL module handle (for locating iso-patch.exe, resources, etc.) ---- */
@@ -187,7 +185,7 @@ static void prepare_gpu_driver_shares(VmConfig *config, BOOL for_boot)
     }
 #endif
     gpu_get_driver_shares(gpus, &config->gpu_shares);
-    if (_wcsicmp(config->os_type, L"Linux") == 0 || is_other_os(config->os_type))
+    if (_wcsicmp(config->os_type, L"Linux") == 0)
         gpu_append_lxsslib_share(&config->gpu_shares);
     else if (windows) {
         gpu_append_amd_gl_vk_driver_shares(gpus, &config->gpu_shares);
@@ -614,17 +612,6 @@ static void load_vm_state_json(VmInstance *vm)
    .cer files. The kernel-mode audio driver (AppSandboxVAD.sys) only loads in a
    test-signed guest when Secure Boot is off and testsigning is on, i.e. Test Mode.
    So the .cer beside the driver means: Windows guests need Test Mode for sound. */
-/* "Other OS": any installer ISO booted on a blank disk and installed by hand
-   through the basic display window. No guest agent, drivers or answer file. */
-static BOOL is_other_os(const wchar_t *os_type)
-{
-    return os_type && _wcsicmp(os_type, L"Other") == 0;
-}
-
-/* Other OS: attach the App Sandbox Tools disc if it is built, else build it
-   in the background (attached to running Other OS VMs when ready). */
-static void guest_tools_prepare(VmConfig *config);
-
 static BOOL guest_drivers_test_signed(void)
 {
     wchar_t exe_dir[MAX_PATH], path[MAX_PATH], *slash;
@@ -1483,7 +1470,6 @@ static DWORD WINAPI start_vm_thread(LPVOID param)
     vm->endpoint_id = args->endpoint_id;
 
     prepare_gpu_driver_shares(&args->config, TRUE);
-    guest_tools_prepare(&args->config);
 
     asb_log(L"Re-creating HCS compute system for \"%s\"...", vm->name);
     hr = (endpoint_guid_str[0] != L'\0')
@@ -2661,235 +2647,6 @@ static int spawn_iso_patch_prefetch(const wchar_t *args)
     return ec == 0 ? 0 : -1;
 }
 
-/* ---- Other OS: App Sandbox Tools disc ----
- *
- * One ISO shared by every Other OS VM, cached in the data folder:
- *   <data>\guest-tools\appsandbox-linux-tools-<client tag>-r<rev>.iso
- * It holds the pinned Linux agent / dxgkrnl sources (iso-patch
- * --prefetch-repo), Microsoft's D3D12 user-mode libraries (--prefetch-wsl-deps)
- * and install.sh from resources\other-os, which the user runs in the guest
- * after installing the OS. Built on first use in the background. */
-#define ASB_OTHER_TOOLS_REV L"6"
-static volatile LONG g_guest_tools_building = 0;
-
-static void guest_tools_iso_path(wchar_t *out, size_t len)
-{
-    wchar_t dir[MAX_PATH];
-    asb_data_path(dir, MAX_PATH, L"guest-tools");
-    swprintf_s(out, len, L"%s\\appsandbox-linux-tools-%s-r%s.iso",
-               dir, ASB_LINUX_CLIENT_TAG, ASB_OTHER_TOOLS_REV);
-}
-
-/* Run iso-patch.exe with its output appended to log_path. On failure, copy
-   its ERROR lines (or its last lines) into the App Sandbox log, so a failed
-   download says why. */
-static int guest_tools_run(const wchar_t *args, const wchar_t *log_path)
-{
-    wchar_t exe_dir[MAX_PATH], cmdline[2048];
-    STARTUPINFOW si = { sizeof(si) };
-    PROCESS_INFORMATION pi = { 0 };
-    SECURITY_ATTRIBUTES sa = { sizeof(sa), NULL, TRUE };
-    HANDLE out;
-    DWORD ec = 1;
-
-    GetModuleFileNameW(g_dll_module, exe_dir, MAX_PATH);
-    { wchar_t *sl = wcsrchr(exe_dir, L'\\'); if (sl) *sl = L'\0'; }
-    swprintf_s(cmdline, 2048, L"\"%s\\iso-patch.exe\" %s", exe_dir, args);
-
-    out = CreateFileW(log_path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
-                      &sa, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
-    if (out == INVALID_HANDLE_VALUE) return spawn_iso_patch_prefetch(args);
-    si.dwFlags = STARTF_USESHOWWINDOW | STARTF_USESTDHANDLES;
-    si.wShowWindow = SW_HIDE;
-    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
-    si.hStdOutput = out;
-    si.hStdError = out;
-    if (!CreateProcessW(NULL, cmdline, NULL, NULL, TRUE, CREATE_NO_WINDOW, NULL, NULL, &si, &pi)) {
-        asb_log(L"Tools disc: could not run %s (%lu).", cmdline, GetLastError());
-        CloseHandle(out);
-        return -1;
-    }
-    WaitForSingleObject(pi.hProcess, INFINITE);
-    GetExitCodeProcess(pi.hProcess, &ec);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    CloseHandle(out);
-
-    if (ec != 0) {
-        FILE *f = NULL;
-        if (_wfopen_s(&f, log_path, L"rb") == 0 && f) {
-            /* iso-patch writes UTF-16 or ANSI depending on the CRT mode; read
-               bytes and keep printable ASCII, which covers its messages. */
-            static char buf[65536];
-            size_t n, i, j = 0;
-            long size;
-            char line[512], tail[4][512];
-            int errors = 0, tails = 0;
-            fseek(f, 0, SEEK_END);
-            size = ftell(f);
-            fseek(f, size > (long)sizeof(buf) ? size - (long)sizeof(buf) : 0, SEEK_SET);
-            n = fread(buf, 1, sizeof(buf), f);
-            fclose(f);
-            for (i = 0; i <= n; i++) {
-                char c = i < n ? buf[i] : '\n';
-                if (c == '\n' || c == '\r') {
-                    line[j] = 0;
-                    if (j) {
-                        if (strstr(line, "ERROR") || strstr(line, "failed") || strstr(line, "HTTP")) {
-                            asb_log(L"Tools disc: %S", line);
-                            errors++;
-                        }
-                        strcpy_s(tail[tails % 4], 512, line);
-                        tails++;
-                    }
-                    j = 0;
-                } else if (c >= 32 && c < 127 && j < sizeof(line) - 1) {
-                    line[j++] = c;
-                }
-            }
-            if (!errors) {
-                int k = tails > 4 ? tails - 4 : 0;
-                for (; k < tails; k++) asb_log(L"Tools disc: %S", tail[k % 4]);
-            }
-        }
-        asb_log(L"Tools disc: full output in %s", log_path);
-    }
-    return ec == 0 ? 0 : -1;
-}
-
-static BOOL copy_dir_files(const wchar_t *src_dir, const wchar_t *dst_dir)
-{
-    WIN32_FIND_DATAW fd;
-    wchar_t pattern[MAX_PATH], src[MAX_PATH], dst[MAX_PATH];
-    HANDLE h;
-    BOOL any = FALSE;
-    swprintf_s(pattern, MAX_PATH, L"%s\\*", src_dir);
-    h = FindFirstFileW(pattern, &fd);
-    if (h == INVALID_HANDLE_VALUE) return FALSE;
-    do {
-        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
-        swprintf_s(src, MAX_PATH, L"%s\\%s", src_dir, fd.cFileName);
-        swprintf_s(dst, MAX_PATH, L"%s\\%s", dst_dir, fd.cFileName);
-        if (CopyFileW(src, dst, FALSE)) any = TRUE;
-    } while (FindNextFileW(h, &fd));
-    FindClose(h);
-    return any;
-}
-
-static DWORD WINAPI guest_tools_build_thread(LPVOID param)
-{
-    wchar_t iso[MAX_PATH], dir[MAX_PATH], staging[MAX_PATH], tmp_iso[MAX_PATH];
-    wchar_t exe_dir[MAX_PATH], res[MAX_PATH], wsl_out[MAX_PATH], args_buf[2048];
-    wchar_t cache[MAX_PATH], log_path[MAX_PATH];
-    wchar_t *slash;
-    UINT64 ids[ASB_MAX_VMS];
-    int i, n_ids = 0;
-    HRESULT hr;
-    (void)param;
-
-    guest_tools_iso_path(iso, MAX_PATH);
-    if (GetFileAttributesW(iso) != INVALID_FILE_ATTRIBUTES) goto attach;
-
-    asb_data_dir_ensure();
-    asb_data_path(dir, MAX_PATH, L"guest-tools");
-    CreateDirectoryW(dir, NULL);
-    swprintf_s(staging, MAX_PATH, L"%s\\staging-%lu", dir, GetCurrentProcessId());
-    remove_dir_recursive(staging);
-    if (!CreateDirectoryW(staging, NULL)) {
-        asb_log(L"Tools disc: cannot create %s (%lu).", staging, GetLastError());
-        goto done;
-    }
-
-    /* Downloads are cached in the data folder, so updating App Sandbox (a new
-       program folder) does not download them again. */
-    swprintf_s(cache, MAX_PATH, L"%s\\cache", dir);
-    CreateDirectoryW(cache, NULL);
-    swprintf_s(log_path, MAX_PATH, L"%s\\build.log", dir);
-    DeleteFileW(log_path);
-
-    asb_log(L"Tools disc: downloading the Linux guest sources (for Other OS VMs)...");
-    swprintf_s(args_buf, 2048,
-        L"--prefetch-repo --tag \"" ASB_LINUX_CLIENT_TAG
-        L"\" --mesa-tag \"" ASB_LINUX_MESA_TAG
-        L"\" --dxgkrnl-tag \"" ASB_LINUX_DXGKRNL_TAG L"\" --cache-dir \"%s\" --out-dir \"%s\"",
-        cache, staging);
-    if (guest_tools_run(args_buf, log_path) != 0) {
-        asb_log(L"Tools disc: download failed. Other OS VMs will start without it; "
-                L"it is retried on the next start.");
-        remove_dir_recursive(staging);
-        goto done;
-    }
-    swprintf_s(wsl_out, MAX_PATH, L"%s\\wsl-deps", staging);
-    swprintf_s(args_buf, 2048, L"--prefetch-wsl-deps --out-dir \"%s\"", wsl_out);
-    if (guest_tools_run(args_buf, log_path) != 0)
-        asb_log(L"Tools disc: Microsoft D3D12 libraries were not downloaded; the guest "
-                L"uses the host's copies instead.");
-
-    GetModuleFileNameW(g_dll_module, exe_dir, MAX_PATH);
-    slash = wcsrchr(exe_dir, L'\\'); if (slash) *slash = L'\0';
-    swprintf_s(res, MAX_PATH, L"%s\\resources\\other-os", exe_dir);
-    if (!copy_dir_files(res, staging)) {
-        swprintf_s(res, MAX_PATH, L"%s\\other-os", exe_dir);
-        if (!copy_dir_files(res, staging)) {
-            asb_log(L"Tools disc: install.sh not found next to App Sandbox (resources\\other-os).");
-            remove_dir_recursive(staging);
-            goto done;
-        }
-    }
-
-    swprintf_s(tmp_iso, MAX_PATH, L"%s.tmp", iso);
-    DeleteFileW(tmp_iso);
-    hr = iso_create_from_dir_udf(tmp_iso, staging, L"ASB_TOOLS");
-    remove_dir_recursive(staging);
-    if (FAILED(hr) || !MoveFileExW(tmp_iso, iso, MOVEFILE_REPLACE_EXISTING)) {
-        asb_log(L"Tools disc: could not write %s (0x%08X).", iso, FAILED(hr) ? hr : HRESULT_FROM_WIN32(GetLastError()));
-        DeleteFileW(tmp_iso);
-        goto done;
-    }
-    asb_log(L"Tools disc ready: %s", iso);
-
-attach:
-    /* Hot-add it to Other OS VMs that are already running without it. */
-    EnterCriticalSection(&g_cs);
-    for (i = 0; i < g_vm_count && n_ids < ASB_MAX_VMS; i++)
-        if (is_other_os(VM_AT(i).os_type) && VM_AT(i).running && !VM_AT(i).tools_iso_attached)
-            ids[n_ids++] = VM_AT(i).unique_id;
-    LeaveCriticalSection(&g_cs);
-    for (i = 0; i < n_ids; i++) {
-        VmInstance *vm = asb_find_vm_by_id(ids[i]);
-        if (!vm || !vm->running || vm->tools_iso_attached) continue;
-        hr = hcs_attach_iso(vm, 3, iso);
-        if (SUCCEEDED(hr)) {
-            vm->tools_iso_attached = TRUE;
-            asb_log(L"Tools disc inserted into \"%s\".", vm->name);
-        } else {
-            asb_log(L"Tools disc will appear in \"%s\" after it is stopped and started again (0x%08X).",
-                    vm->name, hr);
-        }
-    }
-
-done:
-    InterlockedExchange(&g_guest_tools_building, 0);
-    return 0;
-}
-
-static void guest_tools_prepare(VmConfig *config)
-{
-    wchar_t iso[MAX_PATH];
-    HANDLE thread;
-    config->tools_iso_path[0] = L'\0';
-    if (!is_other_os(config->os_type)) return;
-    guest_tools_iso_path(iso, MAX_PATH);
-    if (GetFileAttributesW(iso) != INVALID_FILE_ATTRIBUTES) {
-        wcscpy_s(config->tools_iso_path, MAX_PATH, iso);
-        return;
-    }
-    if (InterlockedCompareExchange(&g_guest_tools_building, 1, 0) != 0) return;
-    thread = CreateThread(NULL, 0, guest_tools_build_thread, NULL, 0, NULL);
-    if (thread) CloseHandle(thread);
-    else InterlockedExchange(&g_guest_tools_building, 0);
-}
-
 /* ---- Run iso-patch.exe --ubuntu-to-vhdx and stream its progress. ----
  *
  * Parallel helper for the Linux flow. Spawns iso-patch.exe, parses
@@ -3600,7 +3357,6 @@ ASB_API const wchar_t *asb_validate_username(const wchar_t *os_type,
     BOOL is_linux = os_type && _wcsicmp(os_type, L"Linux") == 0;
     BOOL only_dots_spaces = TRUE;
 
-    if (is_other_os(os_type)) return NULL;   /* account is made in the guest's own installer */
     username = trimmed_username(username, &length);
     if (!length) return L"Username is required.";
     for (i = 0; i < length; i++) {
@@ -3675,7 +3431,6 @@ ASB_API const wchar_t *asb_validate_password(const wchar_t *os_type,
     size_t units = 0, code_points = 0, utf8_bytes = 0;
     BOOL is_linux = os_type && _wcsicmp(os_type, L"Linux") == 0;
 
-    if (is_other_os(os_type)) return NULL;
     if (!password || !password[0]) return L"Password is required.";
     while (password[units]) {
         unsigned ch = password[units++];
@@ -3799,8 +3554,7 @@ ASB_API HRESULT asb_vm_create_with_id(const AsbVmConfig *config, AsbVmId *create
         const wchar_t *user = trimmed_username(config->username, &user_length);
         wcsncpy_s(cfg.admin_user, ARRAYSIZE(cfg.admin_user), user, user_length);
     }
-    if (config->password)
-        wcscpy_s(cfg.admin_pass, ARRAYSIZE(cfg.admin_pass), config->password);
+    wcscpy_s(cfg.admin_pass, ARRAYSIZE(cfg.admin_pass), config->password);
     cfg.ram_mb = config->ram_mb;
     cfg.hdd_gb = config->hdd_gb;
     cfg.cpu_cores = config->cpu_cores;
@@ -3823,8 +3577,7 @@ ASB_API HRESULT asb_vm_create_with_id(const AsbVmConfig *config, AsbVmId *create
         wcscpy_s(cfg.unattend_path, MAX_PATH, config->unattend_path);
 
     /* Defaults */
-    BOOL small_disk_guest=_wcsicmp(cfg.os_type,L"Linux")==0 || is_other_os(cfg.os_type);
-    DWORD minimum_hdd=small_disk_guest?ASB_API_MIN_LINUX_HDD_GB:ASB_API_MIN_HDD_GB;
+    DWORD minimum_hdd=_wcsicmp(cfg.os_type,L"Linux")==0?ASB_API_MIN_LINUX_HDD_GB:ASB_API_MIN_HDD_GB;
     if (cfg.hdd_gb == 0) cfg.hdd_gb = from_template?asb_template_hdd_gb(template_idx):minimum_hdd;
     if (!cfg.hdd_gb) return E_FAIL;
     if (!config->hdd_gb && cfg.hdd_gb<minimum_hdd) cfg.hdd_gb=minimum_hdd;
@@ -3834,7 +3587,7 @@ ASB_API HRESULT asb_vm_create_with_id(const AsbVmConfig *config, AsbVmId *create
         cfg.ram_mb=asb_api_default_ram_mb(memory.ullTotalPhys/(1024ULL*1024ULL));
     }
     const char *resource_error=asb_api_validate_ram_mb((int)cfg.ram_mb);
-    if (!resource_error) resource_error=asb_api_validate_hdd_gb((int)cfg.hdd_gb,small_disk_guest);
+    if (!resource_error) resource_error=asb_api_validate_hdd_gb((int)cfg.hdd_gb,_wcsicmp(cfg.os_type,L"Linux")==0);
     if (resource_error) {
         wchar_t message[128];
         swprintf_s(message,ARRAYSIZE(message),L"%S",resource_error);
@@ -3850,37 +3603,6 @@ ASB_API HRESULT asb_vm_create_with_id(const AsbVmConfig *config, AsbVmId *create
        reject them, and we don't ship a MOK enrollment flow. */
     if (_wcsicmp(cfg.os_type, L"Linux") == 0) {
         cfg.test_mode = TRUE;
-    }
-
-    /* Other OS: the installer ISO boots on a blank disk and the user installs
-       it by hand in the basic display window. Nothing App Sandbox-specific
-       runs in the guest, so features that need the agent or guest drivers are
-       turned off, and NAT (static IP, set by the agent) becomes External
-       (bridged to the host's network), so the guest gets an address and
-       internet from the router by DHCP. Internal is host-only. */
-    if (is_other_os(cfg.os_type)) {
-        const wchar_t *error = NULL;
-        DWORD attrs = cfg.image_path[0] ? GetFileAttributesW(cfg.image_path) : INVALID_FILE_ATTRIBUTES;
-        if (is_template_create || from_template)
-            error = L"Other OS VMs cannot use or build templates.";
-        else if (!cfg.image_path[0])
-            error = L"Other OS needs an installer ISO.";
-        else if (attrs == INVALID_FILE_ATTRIBUTES || (attrs & FILE_ATTRIBUTE_DIRECTORY))
-            error = L"The installer ISO was not found.";
-        if (error) {
-            asb_log(L"Error: %s", error);
-            asb_alert(error);
-            return E_INVALIDARG;
-        }
-        cfg.test_mode = FALSE;   /* Secure Boot stays off for non-Windows guests */
-        cfg.ssh_enabled = FALSE;
-        cfg.ssh_deploy_key = FALSE;
-        cfg.admin_user[0] = L'\0';
-        SecureZeroMemory(cfg.admin_pass, sizeof(cfg.admin_pass));
-        if (cfg.network_mode == NET_NAT) {
-            cfg.network_mode = NET_EXTERNAL;
-            asb_log(L"Other OS \"%s\": using External networking (DHCP from your router) instead of NAT.", cfg.name);
-        }
     }
 
     /* Windows guest + test-signed drivers (dev/CI build): without Test Mode the
@@ -4263,11 +3985,6 @@ build_failed:
             /* Linux: handled entirely in linux_create_thread via the
                use_linux_cloud branch above. No synchronous Linux path
                here. */
-            /* Other OS: the installer ISO itself is the VM's DVD. UEFI finds
-               nothing on the blank disk and boots it; once installed, the
-               disk boots first. */
-            if (is_other_os(cfg.os_type))
-                wcscpy_s(cfg.resources_iso_path, MAX_PATH, cfg.image_path);
         }
     }
     SecureZeroMemory(cfg.admin_pass, sizeof(cfg.admin_pass));
@@ -4287,7 +4004,6 @@ build_failed:
     /* Create HCS VM */
     asb_log(L"Creating %sVM \"%s\"...", is_template_create ? L"template " : L"", cfg.name);
     if (_wcsicmp(cfg.os_type, L"Windows") == 0) prepare_gpu_driver_shares(&cfg, TRUE);
-    guest_tools_prepare(&cfg);
     hr = (endpoint_guid_str[0] != L'\0')
         ? hcs_create_vm_with_endpoint(&cfg, endpoint_guid_str, inst)
         : hcs_create_vm(&cfg, inst);
@@ -4306,8 +4022,6 @@ build_failed:
 
     update_vm_gpu_name(inst);
     wcscpy_s(inst->resources_iso_path, MAX_PATH, cfg.resources_iso_path);
-    /* No agent reports install progress for Other OS: show it as a normal VM. */
-    if (is_other_os(cfg.os_type)) inst->install_complete = TRUE;
     /* hcs_create_vm copies ssh_enabled onto the instance but not the deploy
        fields, so the from-template path sets them here (the ISO and Linux
        paths set them inline on their own instance copies). */
@@ -4885,8 +4599,6 @@ ASB_API HRESULT asb_vm_set_network_selection(AsbVm vm, int mode, const wchar_t *
     VmInstance *inst = &VM_AT(idx);
     if (!vm_config_editable(inst)) return E_ACCESSDENIED;
     if (mode < NET_NONE || mode > NET_INTERNAL || (adapter && mode != NET_EXTERNAL)) return E_INVALIDARG;
-    /* Other OS has no agent to set NAT's static address: use DHCP (External). */
-    if (mode == NET_NAT && is_other_os(inst->os_type)) mode = NET_EXTERNAL;
     int previous_mode = inst->network_mode;
     wchar_t previous_adapter[ARRAYSIZE(inst->net_adapter)];
     if (adapter) {
