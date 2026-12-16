@@ -1,5 +1,4 @@
 
-
 A fork of [jamesstringer90/appsandbox](https://github.com/jamesstringer90/appsandbox), a
 virtual machine app for Windows and macOS. See the upstream project for what App Sandbox
 is and how to use it. This page covers only what the fork adds, all for Windows hosts.
