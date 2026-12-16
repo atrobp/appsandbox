@@ -29,6 +29,7 @@
 #include <stdlib.h>
 #include <limits.h>
 #include <shlobj.h>
+#include "../backend_win/disk_util.h"  /* unattend_file_looks_valid */
 #include "../backend_win/data_dir.h"   /* App Sandbox data folder */
 
 #pragma comment(lib, "dwmapi.lib")
@@ -1171,6 +1172,165 @@ static BOOL json_vm_index(const wchar_t *json, int *idx)
     return *idx >= 0;
 }
 
+/* ---- Answer file editor ---- */
+
+#define UNATTEND_EDIT_MAX_BYTES (256 * 1024)
+
+typedef enum { TEXT_UTF8, TEXT_UTF8_BOM, TEXT_UTF16LE, TEXT_UTF16LE_BOM } TextEncoding;
+
+/* Read an answer file as text. Returns NULL on success (caller frees *text),
+ * otherwise a message for the user. */
+static const wchar_t *load_unattend_text(const wchar_t *path, wchar_t **text,
+                                         TextEncoding *enc, BOOL *crlf)
+{
+    HANDLE h;
+    LARGE_INTEGER size;
+    BYTE *raw;
+    DWORD got = 0, skip = 0;
+    wchar_t *out;
+    int n;
+
+    *text = NULL;
+    if (!unattend_file_looks_valid(path))
+        return L"This file could not be opened as a Windows answer file.";
+    h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
+                    FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) return L"The answer file could not be opened.";
+    if (!GetFileSizeEx(h, &size) || size.QuadPart > UNATTEND_EDIT_MAX_BYTES) {
+        CloseHandle(h);
+        return L"The answer file is too large to edit here (over 256 KB).";
+    }
+    raw = (BYTE *)calloc((size_t)size.QuadPart + 2, 1);
+    if (!raw || !ReadFile(h, raw, (DWORD)size.QuadPart, &got, NULL) ||
+        got != (DWORD)size.QuadPart) {
+        free(raw);
+        CloseHandle(h);
+        return L"The answer file could not be read.";
+    }
+    CloseHandle(h);
+
+    if (got >= 2 && raw[0] == 0xFF && raw[1] == 0xFE) { *enc = TEXT_UTF16LE_BOM; skip = 2; }
+    else if (got >= 2 && raw[0] == '<' && raw[1] == 0) *enc = TEXT_UTF16LE;
+    else if (got >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF) { *enc = TEXT_UTF8_BOM; skip = 3; }
+    else *enc = TEXT_UTF8;
+
+    out = (wchar_t *)calloc((size_t)got + 1, sizeof(wchar_t));
+    if (!out) { free(raw); return L"Not enough memory."; }
+    if (*enc == TEXT_UTF16LE || *enc == TEXT_UTF16LE_BOM) {
+        n = (int)((got - skip) / 2);
+        memcpy(out, raw + skip, (size_t)n * sizeof(wchar_t));
+    } else {
+        n = got > skip ? MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS,
+                (const char *)raw + skip, (int)(got - skip), out, (int)got) : 0;
+    }
+    free(raw);
+    if (n <= 0 || wcslen(out) != (size_t)n) {
+        free(out);
+        return L"The answer file is not UTF-8 or UTF-16 text.";
+    }
+    *crlf = wcsstr(out, L"\r\n") != NULL;
+    *text = out;
+    return NULL;
+}
+
+/* Replace the answer file, keeping its encoding and line endings. */
+static const wchar_t *save_unattend_text(const wchar_t *path, const wchar_t *content)
+{
+    wchar_t *old = NULL, *wide, tmp[MAX_PATH + 16];
+    TextEncoding enc;
+    BOOL crlf = FALSE, ok;
+    const wchar_t *error;
+    size_t len = wcslen(content), i, n = 0;
+    BYTE *bytes;
+    DWORD count = 0, written = 0;
+    HANDLE h;
+
+    error = load_unattend_text(path, &old, &enc, &crlf);
+    free(old);
+    if (error) return error;
+
+    wide = (wchar_t *)calloc(len * 2 + 1, sizeof(wchar_t));
+    bytes = (BYTE *)malloc(len * 8 + 8);
+    if (!wide || !bytes) { free(wide); free(bytes); return L"Not enough memory."; }
+    for (i = 0; i < len; i++) {
+        if (content[i] == L'\r') continue;
+        if (content[i] == L'\n' && crlf) wide[n++] = L'\r';
+        wide[n++] = content[i];
+    }
+
+    if (enc == TEXT_UTF16LE || enc == TEXT_UTF16LE_BOM) {
+        if (enc == TEXT_UTF16LE_BOM) { bytes[0] = 0xFF; bytes[1] = 0xFE; count = 2; }
+        memcpy(bytes + count, wide, n * sizeof(wchar_t));
+        count += (DWORD)(n * sizeof(wchar_t));
+    } else {
+        int converted;
+        if (enc == TEXT_UTF8_BOM) { bytes[0] = 0xEF; bytes[1] = 0xBB; bytes[2] = 0xBF; count = 3; }
+        converted = WideCharToMultiByte(CP_UTF8, 0, wide, (int)n, (char *)bytes + count,
+                                        (int)(len * 8), NULL, NULL);
+        count += (DWORD)converted;
+    }
+    free(wide);
+    if (count > UNATTEND_EDIT_MAX_BYTES) { free(bytes); return L"The answer file would be over 256 KB."; }
+
+    /* Write beside the original, then swap, so a failed save leaves it intact. */
+    swprintf_s(tmp, ARRAYSIZE(tmp), L"%s.asb-tmp", path);
+    h = CreateFileW(tmp, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (h == INVALID_HANDLE_VALUE) { free(bytes); return L"The answer file could not be saved."; }
+    ok = WriteFile(h, bytes, count, &written, NULL) && written == count;
+    CloseHandle(h);
+    free(bytes);
+    if (ok && !unattend_file_looks_valid(tmp)) {
+        DeleteFileW(tmp);
+        return L"Not saved: the <unattend> element is missing near the top of the file.";
+    }
+    if (!ok || !ReplaceFileW(path, tmp, NULL, 0, NULL, NULL)) {
+        DeleteFileW(tmp);
+        return L"The answer file could not be saved. Check that it is not read-only or in use.";
+    }
+    return NULL;
+}
+
+static void handle_unattend_editor(const wchar_t *json, BOOL save)
+{
+    wchar_t path[MAX_PATH] = { 0 };
+    wchar_t *content = NULL, *response;
+    const wchar_t *error = NULL;
+    TextEncoding enc;
+    BOOL crlf = FALSE;
+    size_t cap;
+    JsonBuilder jb;
+
+    if (!json_get_string(json, L"path", path, MAX_PATH) || !path[0]) {
+        error = L"Choose an answer file first.";
+    } else if (save) {
+        size_t input_len = wcslen(json);
+        wchar_t *text = (wchar_t *)calloc(input_len + 1, sizeof(wchar_t));
+        if (text && json_get_string(json, L"content", text, input_len + 1))
+            error = save_unattend_text(path, text);
+        else
+            error = L"The edited text could not be received.";
+        free(text);
+    } else {
+        error = load_unattend_text(path, &content, &enc, &crlf);
+    }
+
+    /* Escaping can expand one character to six (\uXXXX). */
+    cap = (content ? wcslen(content) * 6 : 0) + 2048;
+    response = (wchar_t *)malloc(cap * sizeof(wchar_t));
+    if (response) {
+        jb_init(&jb, response, cap);
+        jb_object_begin(&jb);
+        jb_string(&jb, L"type", save ? L"unattendSaved" : L"unattendContent");
+        jb_string(&jb, L"path", path);
+        if (content) jb_string(&jb, L"content", content);
+        if (error) jb_string(&jb, L"error", error);
+        jb_object_end(&jb);
+        webview2_post(response);
+        free(response);
+    }
+    free(content);
+}
+
 static void handle_webview2_message(const wchar_t *json)
 {
     wchar_t action[64] = { 0 };
@@ -1571,6 +1731,10 @@ static void handle_webview2_message(const wchar_t *json)
             jb_object_end(&jb);
             webview2_post(json_buf);
         }
+    } else if (wcscmp(action, L"readUnattend") == 0) {
+        handle_unattend_editor(json, FALSE);
+    } else if (wcscmp(action, L"saveUnattend") == 0) {
+        handle_unattend_editor(json, TRUE);
     } else if (wcscmp(action, L"browseUnattend") == 0) {
         OPENFILENAMEW ofn;
         wchar_t file[MAX_PATH] = { 0 };

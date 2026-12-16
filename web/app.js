@@ -135,6 +135,8 @@ window.onHostMessage = function(msg) {
         case 'hostInfo':      updateHostInfo(msg); break;
         case 'browseResult':  onBrowseResult(msg.path); break;
         case 'browseUnattendResult': onBrowseUnattendResult(msg.path); break;
+        case 'unattendContent': onUnattendContent(msg); break;
+        case 'unattendSaved':   onUnattendSaved(msg); break;
         case 'setups':        onSetups(msg); break;
         case 'setupFolderResult': document.getElementById('setup-new-path').value = msg.path || ''; break;
         case 'diskDirectoryBrowseResult': onDiskDirectoryBrowseResult(msg.path); break;
@@ -651,6 +653,72 @@ function clearUnattendPath() {
     updateCreateButtons();
 }
 
+/* ---- Answer file editor ---- */
+
+var answerEditor = { path: '', original: '' };
+
+function openAnswerEditor() {
+    var path = document.getElementById('unattend-path').value.trim();
+    if (!path) {
+        showModal('Answer File', 'Choose an answer file first, using Browse.', 'OK');
+        return;
+    }
+    sendCmd('readUnattend', { path: path });
+}
+
+function onUnattendContent(msg) {
+    if (msg.error) {
+        showModal('Answer File', msg.error, 'OK');
+        return;
+    }
+    var box = document.getElementById('answer-editor-text');
+    box.value = msg.content;
+    answerEditor = { path: msg.path, original: box.value };
+    document.getElementById('answer-editor-path').textContent = msg.path;
+    document.getElementById('answer-editor-error').textContent = '';
+    document.getElementById('answer-editor-save').disabled = false;
+    document.getElementById('answer-editor-overlay').classList.add('active');
+    box.setSelectionRange(0, 0);
+    box.scrollTop = 0;
+    box.focus();
+}
+
+function saveAnswerEditor() {
+    var text = document.getElementById('answer-editor-text').value;
+    var error = document.getElementById('answer-editor-error');
+    var doc = new DOMParser().parseFromString(text.replace(/^\s*<\?xml[^>]*\?>/, ''), 'application/xml');
+    if (doc.getElementsByTagName('parsererror').length) {
+        error.textContent = 'Not saved: this is not valid XML. Check for a missing or misspelled tag.';
+        return;
+    }
+    error.textContent = '';
+    document.getElementById('answer-editor-save').disabled = true;
+    sendCmd('saveUnattend', { path: answerEditor.path, content: text });
+}
+
+function onUnattendSaved(msg) {
+    document.getElementById('answer-editor-save').disabled = false;
+    if (msg.error) {
+        document.getElementById('answer-editor-error').textContent = msg.error;
+        return;
+    }
+    hideAnswerEditor();
+}
+
+function hideAnswerEditor() {
+    document.getElementById('answer-editor-overlay').classList.remove('active');
+    document.getElementById('btn-edit-unattend').focus();
+}
+
+function closeAnswerEditor() {
+    if (document.getElementById('answer-editor-text').value === answerEditor.original) {
+        hideAnswerEditor();
+        return;
+    }
+    showModal('Discard changes?', 'Your edits to the answer file have not been saved.', 'Discard')
+        .then(function(discard) { if (discard) hideAnswerEditor(); });
+}
+
 /* Custom answer file applies only to a Windows guest on a Windows host. */
 function selectedUnattendPath() {
     if (hostBridge.isMac || document.getElementById('os-type').value !== 'windows11') return '';
@@ -1126,6 +1194,12 @@ document.addEventListener('keydown', function(e) {
         if (e.key === 'Escape') { e.preventDefault(); modalResolve(false); }
         else if (e.key === 'Tab' && pendingConfirm && pendingConfirm.working) e.preventDefault();
         else trapModalFocus(e, confirmOverlay);
+        return;
+    }
+    var answerOverlay = document.getElementById('answer-editor-overlay');
+    if (answerOverlay.classList.contains('active')) {
+        if (e.key === 'Escape') { e.preventDefault(); closeAnswerEditor(); }
+        else trapModalFocus(e, answerOverlay);
         return;
     }
     var diskOverlay = document.getElementById('disk-location-overlay');

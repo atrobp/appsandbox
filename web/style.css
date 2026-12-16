@@ -467,6 +467,17 @@ th.icon-col, td.icon-col {
     flex-shrink: 0;
 }
 #edit-vm-overlay .modal { max-width: 480px; }
+/* Below the confirm dialog, above the Create Sandbox modal. */
+#answer-editor-overlay { z-index: 999; }
+#create-vm-overlay { z-index: 998; }
+#answer-editor-overlay .modal { max-width: 900px; height: calc(100vh - 32px); }
+#answer-editor-path { overflow-wrap: anywhere; }
+#answer-editor-error { flex: none; }
+#answer-editor-text {
+    flex: 1; min-height: 0; resize: none; white-space: pre;
+    font: 12px/1.5 Consolas, monospace; tab-size: 2;
+    background: #1e1e1e; color: #ddd; border: 1px solid #555; border-radius: 4px; padding: 8px;
+}
 .modal-form-body {
     min-height: 0;
     overflow-y: auto;

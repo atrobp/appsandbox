@@ -103,6 +103,7 @@
             <div class="image-row win-only">
                 <input type="text" id="unattend-path" placeholder="Optional autounattend.xml (blank = generated)" title="Use your own autounattend.xml instead of the one AppSandbox generates. Its specialize and oobeSystem passes are used; it should create the user account. Needs a Windows ISO (not a template)." autocorrect="off" autocapitalize="off" spellcheck="false">
                 <button id="btn-browse-unattend" onclick="sendCmd('browseUnattend')">Browse...</button>
+                <button id="btn-edit-unattend" onclick="openAnswerEditor()">Edit</button>
                 <button id="btn-clear-unattend" onclick="clearUnattendPath()">Clear</button>
             </div>
 
@@ -208,6 +209,20 @@
         <span id="setups-error" class="field-warn" aria-live="polite"></span>
         <div class="modal-buttons">
             <button onclick="closeSetupsModal()">Close</button>
+        </div>
+    </div>
+</div>
+
+<!-- Answer file editor (Windows host) -->
+<div class="modal-overlay" id="answer-editor-overlay">
+    <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="answer-editor-title">
+        <h3 id="answer-editor-title">Edit Answer File</h3>
+        <p class="setups-help" id="answer-editor-path"></p>
+        <textarea id="answer-editor-text" wrap="off" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+        <span id="answer-editor-error" class="field-warn" aria-live="polite"></span>
+        <div class="modal-buttons">
+            <button onclick="closeAnswerEditor()">Close</button>
+            <button class="primary" id="answer-editor-save" onclick="saveAnswerEditor()">Save</button>
         </div>
     </div>
 </div>
