@@ -29,6 +29,7 @@
 #include <stdlib.h>
 #include <limits.h>
 #include <shlobj.h>
+#include "../backend_win/data_dir.h"   /* App Sandbox data folder */
 
 #pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "comdlg32.lib")
@@ -543,6 +544,71 @@ static int CALLBACK disk_folder_browse_callback(HWND hwnd, UINT message, LPARAM 
     if (message == BFFM_INITIALIZED && data)
         SendMessageW(hwnd, BFFM_SETSELECTIONW, TRUE, data);
     return 0;
+}
+
+/* ---- Named setups (data folders), see backend_win/data_dir.h ---- */
+
+static void send_setups(const wchar_t *error)
+{
+    static wchar_t buf[65536];
+    AsbSetup list[ASB_MAX_SETUPS];
+    int count = asb_setups_list(list, ASB_MAX_SETUPS);
+    int active = asb_setups_active(list, count), i;
+    JsonBuilder jb;
+
+    jb_init(&jb, buf, ARRAYSIZE(buf));
+    jb_object_begin(&jb);
+    jb_string(&jb, L"type", L"setups");
+    if (error) jb_string(&jb, L"error", error);
+    jb_array_begin(&jb, L"items");
+    for (i = 0; i < count; i++) {
+        int vm_count = 0, template_count = 0;
+        wchar_t names[400];
+        asb_setup_summary(list[i].path, &vm_count, &template_count, names, ARRAYSIZE(names));
+        if (i) jb_append(&jb, L",");
+        jb_object_begin(&jb);
+        jb_string(&jb, L"name", list[i].name);
+        jb_string(&jb, L"path", list[i].path);
+        jb_int(&jb, L"vmCount", vm_count);
+        jb_int(&jb, L"templateCount", template_count);
+        jb_string(&jb, L"vmNames", names);
+        jb_bool(&jb, L"active", i == active);
+        jb_bool(&jb, L"exists", GetFileAttributesW(list[i].path) != INVALID_FILE_ATTRIBUTES);
+        jb_object_end(&jb);
+    }
+    jb_array_end(&jb);
+    jb_object_end(&jb);
+    webview2_post(buf);
+}
+
+/* Switch to a setup: only with every VM stopped, then restart the app so the
+   core reloads everything from the other folder. Returns an error or NULL. */
+static const wchar_t *switch_setup(const wchar_t *name)
+{
+    AsbSetup list[ASB_MAX_SETUPS];
+    int count = asb_setups_list(list, ASB_MAX_SETUPS), idx = -1, i;
+    const wchar_t *error;
+
+    for (i = 0; i < count; i++)
+        if (_wcsicmp(list[i].name, name) == 0) idx = i;
+    if (idx < 0) return L"That setup no longer exists.";
+    if (idx == asb_setups_active(list, count)) return NULL;
+    for (i = 0; i < asb_vm_count(); i++) {
+        VmInstance *v = asb_vm_instance(asb_vm_get(i));
+        if (v && (v->running || v->starting || v->building_vhdx))
+            return L"Stop all VMs, and wait for any VM that is still being built, before switching setups.";
+    }
+    error = asb_data_dir_validate(list[idx].path);
+    if (error) return error;
+    if (asb_data_dir_store(list[idx].path) != ERROR_SUCCESS)
+        return L"Could not save the setting to the registry.";
+    if (!asb_relaunch_after_exit())
+        ui_log(L"Switched setup to \"%s\". Start App Sandbox again to load it.", list[idx].name);
+    else
+        ui_log(L"Switching to setup \"%s\" - App Sandbox is restarting...", list[idx].name);
+    /* Close after this message handler returns. */
+    PostMessageW(g_hwnd_main, WM_CLOSE, 0, 0);
+    return NULL;
 }
 
 static void send_full_state(void)
@@ -1138,7 +1204,7 @@ static void handle_webview2_message(const wchar_t *json)
         wchar_t name_buf[256] = {0}, os_buf[32] = {0}, img_buf[MAX_PATH] = {0};
         wchar_t tpl_buf[256] = {0}, user_buf[128] = {0}, pass_buf[256] = {0};
         wchar_t adapter_buf[256] = {0}, disk_buf[MAX_PATH + 1] = {0};
-        wchar_t gpu_id[512] = {0};
+        wchar_t gpu_id[512] = {0}, unattend_buf[MAX_PATH] = {0};
         int val;
         BOOL is_tpl = FALSE;
 
@@ -1209,6 +1275,8 @@ static void handle_webview2_message(const wchar_t *json)
         cfg.is_template = is_tpl;
         cfg.disk_directory = disk_buf;
         cfg.gpu_id = gpu_id;
+        json_get_string(json, L"unattendPath", unattend_buf, MAX_PATH);
+        cfg.unattend_path = unattend_buf;
 
         if (json_get_int(json, L"hddGb", &val)) cfg.hdd_gb = (DWORD)val;
         if (json_get_int(json, L"ramMb", &val)) cfg.ram_mb = (DWORD)val;
@@ -1294,12 +1362,11 @@ static void handle_webview2_message(const wchar_t *json)
                    key) keep the normal fingerprint prompt. */
                 if (inst->ssh_deploy_key) {
                     wchar_t base[MAX_PATH], tmp[MAX_PATH];
-                    if (!GetEnvironmentVariableW(L"ProgramData", base, MAX_PATH))
-                        wcscpy_s(base, MAX_PATH, L"C:\\ProgramData");
+                    asb_data_dir(base, MAX_PATH);
                     if (!GetTempPathW(MAX_PATH, tmp))
                         wcscpy_s(tmp, MAX_PATH, L"C:\\Windows\\Temp\\");
                     _snwprintf_s(keyopt, 700, _TRUNCATE,
-                        L"-i \"%s\\AppSandbox\\ssh\\id_appsandbox\" -o IdentitiesOnly=yes "
+                        L"-i \"%s\\ssh\\id_appsandbox\" -o IdentitiesOnly=yes "
                         L"-o StrictHostKeyChecking=no -o \"UserKnownHostsFile=%sappsandbox_known_hosts\" ",
                         base, tmp);
                 }
@@ -1467,6 +1534,60 @@ static void handle_webview2_message(const wchar_t *json)
             jb_init(&jb, json_buf, 2048);
             jb_object_begin(&jb);
             jb_string(&jb, L"type", L"browseResult");
+            jb_string(&jb, L"path", file);
+            jb_object_end(&jb);
+            webview2_post(json_buf);
+        }
+    } else if (wcscmp(action, L"getSetups") == 0) {
+        send_setups(NULL);
+    } else if (wcscmp(action, L"switchSetup") == 0) {
+        wchar_t name[ASB_SETUP_NAME_MAX] = { 0 };
+        const wchar_t *error;
+        json_get_string(json, L"name", name, ARRAYSIZE(name));
+        error = switch_setup(name);
+        if (error) send_setups(error);
+    } else if (wcscmp(action, L"addSetup") == 0) {
+        wchar_t name[ASB_SETUP_NAME_MAX] = { 0 }, path[MAX_PATH] = { 0 };
+        BOOL switch_now = FALSE;
+        const wchar_t *error;
+        json_get_string(json, L"name", name, ARRAYSIZE(name));
+        json_get_string(json, L"path", path, ARRAYSIZE(path));
+        json_get_bool(json, L"switchNow", &switch_now);
+        error = asb_setup_add(name, path);
+        if (!error && switch_now) error = switch_setup(name);
+        send_setups(error);
+    } else if (wcscmp(action, L"removeSetup") == 0) {
+        wchar_t name[ASB_SETUP_NAME_MAX] = { 0 };
+        json_get_string(json, L"name", name, ARRAYSIZE(name));
+        send_setups(asb_setup_remove(name));
+    } else if (wcscmp(action, L"browseSetupFolder") == 0) {
+        wchar_t path[MAX_PATH] = { 0 }, json_buf[2048];
+        JsonBuilder jb;
+        if (asb_data_dir_pick(g_hwnd_main, NULL, path, MAX_PATH)) {
+            jb_init(&jb, json_buf, ARRAYSIZE(json_buf));
+            jb_object_begin(&jb);
+            jb_string(&jb, L"type", L"setupFolderResult");
+            jb_string(&jb, L"path", path);
+            jb_object_end(&jb);
+            webview2_post(json_buf);
+        }
+    } else if (wcscmp(action, L"browseUnattend") == 0) {
+        OPENFILENAMEW ofn;
+        wchar_t file[MAX_PATH] = { 0 };
+        ZeroMemory(&ofn, sizeof(ofn));
+        ofn.lStructSize = sizeof(ofn);
+        ofn.hwndOwner = g_hwnd_main;
+        ofn.lpstrFilter = L"Answer Files (*.xml)\0*.xml\0All Files\0*.*\0";
+        ofn.lpstrTitle = L"Select autounattend.xml";
+        ofn.lpstrFile = file;
+        ofn.nMaxFile = MAX_PATH;
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+        if (GetOpenFileNameW(&ofn)) {
+            wchar_t json_buf[2048];
+            JsonBuilder jb;
+            jb_init(&jb, json_buf, 2048);
+            jb_object_begin(&jb);
+            jb_string(&jb, L"type", L"browseUnattendResult");
             jb_string(&jb, L"path", file);
             jb_object_end(&jb);
             webview2_post(json_buf);

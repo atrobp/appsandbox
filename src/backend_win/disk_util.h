@@ -93,6 +93,15 @@ BOOL generate_vhdx_setup_cmd(const wchar_t *output_path, BOOL nat_network);
 /* Generate SetupComplete.cmd for VHDX-first boot (VDD driver files on disk). */
 BOOL generate_vhdx_setupcomplete(const wchar_t *output_path, BOOL ssh_enabled);
 
+/* TRUE if the file looks like a Windows answer file (<unattend ...> root,
+   UTF-8 or UTF-16). Used to reject a wrong file before a long VHDX build. */
+BOOL unattend_file_looks_valid(const wchar_t *path);
+
+/* Append the guest agent install (and NAT setup) to a generated
+   SetupComplete.cmd. Used with a user-supplied answer file, which has no
+   FirstLogonCommand that runs AppSandbox's setup.cmd. */
+BOOL append_custom_unattend_agent_setup(const wchar_t *setupcomplete_path, BOOL nat_network);
+
 /* Generate staging manifest for iso-patch --stage.
    Writes tab-separated source\tdest lines for all files to pre-stage on the VHDX.
    gpu_shares may be NULL if no GPU.

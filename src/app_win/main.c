@@ -1,9 +1,11 @@
 #include <windows.h>
 #include <ole2.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include "ui.h"
 #include "headless.h"
 #include "../backend_win/gpu_broker.h"
+#include "../backend_win/data_dir.h"
 
 int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine, int nCmdShow)
 {
@@ -30,10 +32,24 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
         return rc;
     }
 
+    /* Relaunched after switching setups: wait for the old instance to finish
+       shutting down so the single-instance check below does not trip. */
+    if (pCmdLine) {
+        const wchar_t *after = wcsstr(pCmdLine, L"--after-pid ");
+        if (after) {
+            DWORD pid = wcstoul(after + 12, NULL, 10);
+            HANDLE old = pid ? OpenProcess(SYNCHRONIZE, FALSE, pid) : NULL;
+            if (old) {
+                WaitForSingleObject(old, 60000);
+                CloseHandle(old);
+            }
+        }
+    }
+
     /* Single-instance: one AppSandbox (GUI or headless) at a time. The headless
        daemon (headless.c) acquires this SAME mutex, so GUI + headless are mutually
-       exclusive -- required because both touch the one %ProgramData%\AppSandbox\
-       vms.cfg (no file locking) and the machine-global HCN networks that asb_init
+       exclusive -- required because both touch the one <data folder>\vms.cfg
+       (see data_dir.h) (no file locking) and the machine-global HCN networks that asb_init
        wipes (hcn_cleanup_stale_networks). Global\ name = machine-wide (any folder),
        fixed string = path-independent. OS auto-releases on crash.
        The handle is intentionally held (leaked) for the process lifetime. */
@@ -47,6 +63,19 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE hPrevInstance, PWSTR pCmdLine
             OleUninitialize();
             return 0;
         }
+    }
+
+    /* Data folder: ask where App Sandbox should keep its data (VM list,
+       templates, keys, settings) on first launch, when the chosen folder is
+       gone, or whenever started with --choose-data-dir. Must run before the
+       core starts and reads vms.cfg. */
+    {
+        BOOL force = pCmdLine && wcsstr(pCmdLine, L"--choose-data-dir") != NULL;
+        if (!asb_data_dir_prompt(NULL, force)) {
+            OleUninitialize();
+            return 0;
+        }
+        asb_data_dir_ensure();
     }
 
     /* Create main window */

@@ -18,6 +18,7 @@
 /* We need the WebView2 COM interface definitions.
    The header uses MIDL_INTERFACE which expands to plain vtable structs in C. */
 #include "WebView2.h"
+#include "../backend_win/data_dir.h"   /* App Sandbox data folder */
 
 WebView2Callback *webview2_callback_new(const void *vtable,const IID *iid,void *state,void (*retain)(void *),void (*release)(void *))
 {
@@ -438,7 +439,6 @@ BOOL webview2_init(HWND parent, HINSTANCE hInstance)
 {
     WebView2Callback *eh;
     wchar_t udf[MAX_PATH];
-    wchar_t base[MAX_PATH];
     HRESULT hr;
     LPWSTR version = NULL;
 
@@ -463,9 +463,7 @@ BOOL webview2_init(HWND parent, HINSTANCE hInstance)
     }
 
     /* User data folder */
-    if (!GetEnvironmentVariableW(L"ProgramData", base, MAX_PATH))
-        wcscpy_s(base, MAX_PATH, L"C:\\ProgramData");
-    swprintf_s(udf, MAX_PATH, L"%s\\AppSandbox\\WebView2Data", base);
+    asb_data_path(udf, MAX_PATH, L"WebView2Data");
 
     /* Create environment */
     eh=webview2_callback_new(&g_envVtbl,&IID_ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,NULL,NULL,NULL);

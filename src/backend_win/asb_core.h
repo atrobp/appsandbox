@@ -67,6 +67,7 @@ typedef struct {
     BOOL   is_template;            /* TRUE = create as template VM */
     const wchar_t *disk_directory; /* parent for a new VM folder; NULL/empty = default */
     const wchar_t *gpu_id;
+    const wchar_t *unattend_path;  /* optional user autounattend.xml (Windows from ISO); NULL/empty = generated */
 } AsbVmConfig;
 
 /* ---- Snapshot/branch info (returned by query functions) ---- */
