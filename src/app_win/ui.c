@@ -29,7 +29,6 @@
 #include <stdlib.h>
 #include <limits.h>
 #include <shlobj.h>
-#include "../backend_win/disk_util.h"  /* unattend_file_looks_valid */
 #include "../backend_win/data_dir.h"   /* App Sandbox data folder */
 
 #pragma comment(lib, "dwmapi.lib")
@@ -1191,8 +1190,6 @@ static const wchar_t *load_unattend_text(const wchar_t *path, wchar_t **text,
     int n;
 
     *text = NULL;
-    if (!unattend_file_looks_valid(path))
-        return L"This file could not be opened as a Windows answer file.";
     h = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING,
                     FILE_ATTRIBUTE_NORMAL, NULL);
     if (h == INVALID_HANDLE_VALUE) return L"The answer file could not be opened.";
@@ -1228,6 +1225,10 @@ static const wchar_t *load_unattend_text(const wchar_t *path, wchar_t **text,
         free(out);
         return L"The answer file is not UTF-8 or UTF-16 text.";
     }
+    if (!wcsstr(out, L"<unattend")) {
+        free(out);
+        return L"This file is not a Windows answer file.";
+    }
     *crlf = wcsstr(out, L"\r\n") != NULL;
     *text = out;
     return NULL;
@@ -1248,6 +1249,11 @@ static const wchar_t *save_unattend_text(const wchar_t *path, const wchar_t *con
     error = load_unattend_text(path, &old, &enc, &crlf);
     free(old);
     if (error) return error;
+    if (!wcsstr(content, L"<unattend"))
+        return L"Not saved: the <unattend> element is missing.";
+
+    if ((size_t)(wcsstr(content, L"<unattend") - content) > 3000)
+        return L"Not saved: <unattend> must be near the top of the file.";
 
     wide = (wchar_t *)calloc(len * 2 + 1, sizeof(wchar_t));
     bytes = (BYTE *)malloc(len * 8 + 8);
@@ -1279,10 +1285,6 @@ static const wchar_t *save_unattend_text(const wchar_t *path, const wchar_t *con
     ok = WriteFile(h, bytes, count, &written, NULL) && written == count;
     CloseHandle(h);
     free(bytes);
-    if (ok && !unattend_file_looks_valid(tmp)) {
-        DeleteFileW(tmp);
-        return L"Not saved: the <unattend> element is missing near the top of the file.";
-    }
     if (!ok || !ReplaceFileW(path, tmp, NULL, 0, NULL, NULL)) {
         DeleteFileW(tmp);
         return L"The answer file could not be saved. Check that it is not read-only or in use.";
