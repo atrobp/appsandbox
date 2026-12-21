@@ -1,5 +1,6 @@
 #include "api_contract.h"
 #include "api_operations.h"
+#include "asb_vm_id.h"
 #include "asb_events.h"
 #include <stdlib.h>
 #include <string.h>
@@ -46,7 +47,7 @@ static int input_boolean(const ApiJson *json,int object,const wchar_t *key,int *
     return api_json_bool(json,token,value);
 }
 
-uint32_t asb_api_parse_input(const ApiJson *json,AsbApiInputAction actions[128],int *count)
+uint32_t asb_api_parse_input(const ApiJson *json,AsbApiInputAction actions[128],int *count,int allow_unicode)
 {
     int array=api_json_field(json,0,L"actions"),total=0;*count=0;
     if (array<0 || json->tokens[array].type!=API_JSON_ARRAY) return 87;
@@ -62,6 +63,7 @@ uint32_t asb_api_parse_input(const ApiJson *json,AsbApiInputAction actions[128],
                 a->height<2 || a->height>4320 || a->x<0 || a->x>=a->width || a->y<0 || a->y>=a->height || a->button<0 || a->button>2) return 87;
         } else if (!wcscmp(type,L"text") || !wcscmp(type,L"unicode")) {
             a->type=!wcscmp(type,L"unicode")?INPUT_UNICODE:ASB_API_TEXT;
+            if (a->type==INPUT_UNICODE && !allow_unicode) return 120;
             a->text=calloc(8193,sizeof(wchar_t));if (!a->text) return 8;
             if (!api_json_string(json,api_json_field(json,token,L"text"),a->text,8193)) return 87;
             int length=0;
@@ -150,6 +152,14 @@ static uint32_t input_send(void *context,const AsbApiInputOps *ops,uint32_t type
 uint32_t asb_api_perform_input(const AsbApiInputAction *actions,int count,void *context,const AsbApiInputOps *ops)
 {
     uint32_t error=0;
+    if (ops->session_unicode && count>1 && actions[0].type!=INPUT_UNICODE) {
+        for (int i=1;i<count;++i) {
+            if (actions[i].type!=INPUT_UNICODE) continue;
+            error=input_send(context,ops,INPUT_UNICODE,0,0,0);
+            if (!error) error=ops->barrier(context,0);
+            break;
+        }
+    }
     for (int i=0;i<count && !error;++i) {
         const AsbApiInputAction *a=&actions[i];
         if (a->type==INPUT_MOUSE_MOVE || a->type==ASB_API_CLICK) {
@@ -297,6 +307,40 @@ static int schema_valid(const ApiJson *catalog,int schema,const ApiJson *request
     return 1;
 }
 
+int asb_api_validate_grid(const wchar_t *settings,const wchar_t *state)
+{
+    ApiJson change,grid;
+    ApiJsonToken args[ASB_GRID_MAX_PANES+16],tokens[ASB_GRID_MAX_PANES*12+32];
+    if (!settings || !state || !api_json_parse(&change,settings,args,ASB_GRID_MAX_PANES+16) || change.count<2 ||
+        !api_json_parse(&grid,state,tokens,ASB_GRID_MAX_PANES*12+32)) return 0;
+    int share=api_json_field(&change,0,L"mainPercent"),percent;
+    if (share>=0 && (!api_json_int(&change,share,&percent) || percent%5)) return 0;
+    int panes=api_json_field(&grid,0,L"panes"),order=api_json_field(&change,0,L"order");
+    int focus=api_json_field(&change,0,L"expandedVmId");
+    if (panes<0 || tokens[panes].type!=API_JSON_ARRAY) return 0;
+    wchar_t ids[ASB_GRID_MAX_PANES][ASB_VM_ID_TEXT_SIZE],id[ASB_VM_ID_TEXT_SIZE];
+    int count=0,used[ASB_GRID_MAX_PANES]={0};
+    for (int i=panes+1;i<tokens[panes].next;i=tokens[i].next) {
+        if (count==ASB_GRID_MAX_PANES ||
+            !api_json_string(&grid,api_json_field(&grid,i,L"vmId"),ids[count],ASB_VM_ID_TEXT_SIZE)) return 0;
+        ++count;
+    }
+    if (order>=0) for (int i=order+1;i<args[order].next;i=args[i].next) {
+        if (!api_json_string(&change,i,id,ASB_VM_ID_TEXT_SIZE)) return 0;
+        int j=0;
+        while (j<count && wcscmp(id,ids[j])) ++j;
+        if (j==count || used[j]) return 0;
+        used[j]=1;
+    }
+    if (focus>=0) {
+        if (!api_json_string(&change,focus,id,ASB_VM_ID_TEXT_SIZE)) return 0;
+        if (!wcscmp(id,L"all")) return 1;
+        for (int i=0;i<count;++i) if (!wcscmp(id,ids[i])) return 1;
+        return 0;
+    }
+    return 1;
+}
+
 int asb_api_validate_request(const char *method,const char *path,const wchar_t *body)
 {
     if (!method || !path || !asb_api_validate_body(body)) return 0;
@@ -333,7 +377,7 @@ int asb_api_validate_request(const char *method,const char *path,const wchar_t *
             wchar_t operation[64];
             if (valid && api_json_string(&catalog,api_json_field(&catalog,i,L"name"),operation,64) && !wcscmp(operation,L"input")) {
                 AsbApiInputAction actions[128]={0};int count=0;
-                valid=asb_api_parse_input(&request,actions,&count)==0;
+                valid=asb_api_parse_input(&request,actions,&count,1)==0;
                 for (int action=0;action<count;++action) free(actions[action].text);
             }
             break;

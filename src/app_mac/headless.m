@@ -9,6 +9,8 @@
 #import "vm_dir.h"
 #include "headless.h"
 #import "AppDelegate.h"
+#import "MainWindowController.h"
+#import "ui.h"
 #include "asb_types.h"
 #include "asb_events.h"
 #include "api_contract.h"
@@ -67,7 +69,7 @@ static NSString *support_dir(void) {   /* .../Application Support/AppSandbox */
     return [[VmDir vmsRootDirectory] URLByDeletingLastPathComponent].path;
 }
 
-static NSString *discovery_path(void) {
+NSString *asb_api_discovery_path(void) {
     return [support_dir() stringByAppendingPathComponent:@"host.json"];
 }
 
@@ -295,10 +297,10 @@ static void write_discovery(int port) {
         @"pid":        @(getpid()),
         @"version":    product_version(),
         @"apiVersion": @ASB_API_VERSION,
-        @"mcpEndpoint": [NSString stringWithFormat:@"http://127.0.0.1:%d/mcp", port],
+        @"mcpEndpoint": @(asb_mcp_endpoint(g_mcp)),
         @"mcpTransport": @"streamable-http",
     };
-    NSString *path = discovery_path();
+    NSString *path = asb_api_discovery_path();
     [json_str(d) writeToFile:path atomically:YES
                     encoding:NSUTF8StringEncoding error:nil];
     chmod(path.fileSystemRepresentation, 0600);   /* token gate = file perms */
@@ -307,7 +309,7 @@ static void write_discovery(int port) {
 }
 
 static void delete_discovery(void) {
-    [[NSFileManager defaultManager] removeItemAtPath:discovery_path() error:nil];
+    [[NSFileManager defaultManager] removeItemAtPath:asb_api_discovery_path() error:nil];
 }
 
 /* ---- Create-input validation ----
@@ -706,6 +708,11 @@ static void cleanup_and_exit(int code) {
 
 /* ---- Request dispatch. Returns 1 if the daemon should stop. ---- */
 
+static BOOL display_is_open(const AsbVmMac *vm)
+{
+    return vm && vm->display && !vm->display.userClosed;
+}
+
 static NSDictionary *api_vm_snapshot(const AsbVmMac *vm)
 {
     NSDictionary *snapshot=asb_mac_vm_snapshot(vm);
@@ -724,7 +731,7 @@ static NSDictionary *input_status_object(const AsbMacHeadlessTarget *target,cons
 {
     char identity[ASB_VM_ID_TEXT_SIZE];asb_vm_id_format(target->id,identity);
     __block BOOL open=NO,focused=NO;
-    on_main(^{ AsbVmMac *vm=asb_mac_vm_find_by_id(target->id);open=vm && vm->display && !vm->display.userClosed;
+    on_main(^{ AsbVmMac *vm=asb_mac_vm_find_by_id(target->id);open=display_is_open(vm);
         focused=open && vm->display.window.isKeyWindow; });
     char array[INPUT_PAD_SLOTS*256];
     if (!asb_api_gamepads_json(&s->gamepads,array,sizeof(array))) return nil;
@@ -779,18 +786,19 @@ static uint32_t input_barrier(void *context,int pad)
 }
 static void input_sleep(unsigned ms) { usleep(ms*1000); }
 
-static uint32_t execute_input(const AsbMacHeadlessTarget *target,AsbMacInput *session,NSDictionary *body,uint32_t lease)
+static uint32_t execute_input(const AsbMacHeadlessTarget *target,AsbMacInput *session,NSDictionary *body,const AsbMacInputStatus *status)
 {
+    uint32_t lease=status->generation;
     NSString *source=json_str(body);wchar_t *wide=calloc(source.length+1,sizeof(*wide));
     ApiJsonToken *tokens=calloc(ASB_API_JSON_TOKENS,sizeof(*tokens));ApiJson json;AsbApiInputAction actions[128]={0};int count=0;
     uint32_t error=wide && tokens?0:ASB_MEMORY;
     if (!error) {
         for (NSUInteger i=0;i<source.length;++i) wide[i]=[source characterAtIndex:i];
         if (!api_json_parse(&json,wide,tokens,ASB_API_JSON_TOKENS)) error=ASB_INVALID;
-        else error=asb_api_parse_input(&json,actions,&count);
+        else error=asb_api_parse_input(&json,actions,&count,
+            status->keyboard_version>=INPUT_KEYBOARD_UNICODE_VERSION || !strcasecmp(target->os_type,"Windows"));
     }
     for (int i=0;i<count && !error;++i) {
-        if (actions[i].type==INPUT_UNICODE && strcasecmp(target->os_type,"Windows")) { error=120;break; }
         if (actions[i].type==INPUT_KEY_PHYSICAL && !strcasecmp(target->os_type,"macOS")) {
             InputPacket packet={INPUT_MAGIC,INPUT_KEY_PHYSICAL,0,(uint32_t)actions[i].scan,
                 actions[i].extended?INPUT_KEY_EXTENDED:0};
@@ -806,7 +814,7 @@ static uint32_t execute_input(const AsbMacHeadlessTarget *target,AsbMacInput *se
         uint32_t devices=asb_api_input_devices(actions,count);
         error=asb_mac_input_begin_batch(session,lease,devices);
         if (!error) {
-            InputExecution context={session,lease,devices};AsbApiInputOps ops={input_send_packet,input_text_packet,input_barrier,input_sleep};
+            InputExecution context={session,lease,devices};AsbApiInputOps ops={input_send_packet,input_text_packet,input_barrier,input_sleep,!strcasecmp(target->os_type,"Linux")};
             error=asb_api_perform_input(actions,count,&context,&ops);asb_mac_input_end_batch(session,devices);
         }
     }
@@ -888,7 +896,7 @@ static uint32_t service_execute(ServiceCall *call,NSDictionary *body,id *result)
             __block VzDisplayWindow *display=nil;
             if (native) on_main(^{
                 AsbVmMac *vm=asb_mac_vm_find_by_id(target->id);
-                if (vm && vm->run_id==target->run_id && vm->display && !vm->display.userClosed && vm->display.window.visible) {
+                if (display_is_open(vm) && vm->run_id==target->run_id && vm->display.window.visible) {
                     display=vm->display;if (transfer) [display prepareForAgentInput];
                 }
             });
@@ -899,7 +907,7 @@ static uint32_t service_execute(ServiceCall *call,NSDictionary *body,id *result)
     else if (!strcmp(operation,"input")) {
         asb_mac_input_status(session,&status);
         error=status.flags&ASB_STATUS_AGENT_CANCELLED?ASB_CANCELLED:
-            !(status.flags&ASB_STATUS_AGENT_HAS_CONTROL)?ASB_DENIED:execute_input(target,session,body,status.generation);
+            !(status.flags&ASB_STATUS_AGENT_HAS_CONTROL)?ASB_DENIED:execute_input(target,session,body,&status);
     } else if (!strcmp(operation,"wait_control")) {
         uint64_t deadline=asb_mac_milliseconds()+(body[@"timeoutMs"]?[body[@"timeoutMs"] unsignedIntValue]:30000);
         do {
@@ -1079,6 +1087,52 @@ static int handle_request(int fd, HttpReq *r) {
         return 0;
     }
 
+    BOOL windowedGrid = isPOST && [path isEqualToString:@"/v1/host/grid/window"];
+    BOOL gridRoute = [path isEqualToString:@"/v1/host/grid"];
+    if (windowedGrid || (isGET && [path isEqualToString:@"/v1/host/monitors"]) ||
+        (gridRoute && (isPOST || isGET || isPUT || !strcmp(r->method,"DELETE")))) {
+        __block NSInteger status = 501;
+        __block NSDictionary *result;
+        on_main(^{
+            MainWindowController *controller = [(AppDelegate *)NSApp.delegate mainWindowController];
+            if (!controller) return;
+            if (isGET) {
+                result = gridRoute ? (controller.viewerGrid ?: @{@"active": @NO}) : @{@"monitors": [controller hostMonitors]};
+                status = 200;
+                return;
+            }
+            if (!isPOST) {
+                if (!controller.viewerGrid) { status = 409; return; }
+                if (isPUT) {
+                    wchar_t *settings = api_json_wide(r->body);
+                    wchar_t *state = api_json_wide(json_str(controller.viewerGrid).UTF8String);
+                    BOOL valid = asb_api_validate_grid(settings,state);
+                    free(settings);
+                    free(state);
+                    if (!valid) { status = 400; return; }
+                }
+                ui_post_message(@{@"type": isPUT ? @"gridConfigure" : @"gridClose", @"settings": requestBody});
+                status = 202;
+                return;
+            }
+            NSString *expanded = requestBody[@"expandedVmId"];
+            if (expanded && ![expanded isEqualToString:@"all"]) {
+                AsbVmMac *vm = asb_mac_vm_find_by_id(asb_vm_id_parse(expanded.UTF8String));
+                if (!vm || vm->is_template || !vm->running) { status = 400; return; }
+            }
+            NSScreen *screen = windowedGrid ? nil : [controller screenForMonitorId:requestBody[@"monitorId"]];
+            if (!windowedGrid && !screen) { status = 404; return; }
+            status = [controller showGridOnScreen:screen expandedVmId:expanded] ? 202 : 409;
+        });
+        if (status == 200) send_json(fd,200,"OK",json_str(result));
+        else if (status == 202) send_json(fd,202,"Accepted",@"{\"accepted\":true}");
+        else if (status == 400) send_err(fd,400,"Bad Request",@"invalid_arg",isPOST ? @"Specify a running VM id or all for expandedVmId." : @"Specify Swarm Manager settings, a percentage in steps of 5 and unique IDs from grid_status.");
+        else if (status == 404) send_err(fd,404,"Not Found",@"not_found",@"Monitor not found. Refresh host_monitors.");
+        else if (status == 409) send_err(fd,409,"Conflict",@"conflict",@"Open Swarm Manager with grid_open or grid_fullscreen and wait for the window transition before retrying.");
+        else send_err(fd,501,"Not Implemented",@"not_supported",@"Swarm Manager requires the App Sandbox desktop app.");
+        return 0;
+    }
+
     if (isGET && [path isEqualToString:@"/v1/host"]) {
         __block NSDictionary *info = nil;
         on_main(^{
@@ -1168,14 +1222,20 @@ static int handle_request(int fd, HttpReq *r) {
             NSString *pass = b[@"adminPass"];
             int ram = [b[@"ramMb"] intValue], hdd = [b[@"hddGb"] intValue];
             int cpu = [b[@"cpuCores"] intValue], gpu = [b[@"gpuMode"] intValue];
+            BOOL isTemplate=[path isEqualToString:@"/v1/templates"] || [b[@"isTemplate"] boolValue];
             NSString *gpuId = b[@"gpuId"] ?: @"";
+            if (!isTemplate && guest_os && !b[@"gpuId"] && !b[@"gpuMode"]) {
+                NSString *osId = [[NSString alloc] initWithBytes:guest_os->id length:wcslen(guest_os->id)*sizeof(wchar_t)
+                                                       encoding:NSUTF32LittleEndianStringEncoding];
+                for (NSDictionary *choice in asb_mac_gpu_choices())
+                    if ([choice[@"defaultFor"] containsObject:osId]) { gpuId = choice[@"id"]; break; }
+            }
             if (gpuId.length && !b[@"gpuMode"]) gpu = 1;
             int gpuMemory = [b[@"gpuMemoryMb"] intValue];
             int net = b[@"networkMode"] ? [b[@"networkMode"] intValue] : ASB_API_DEFAULT_NETWORK_MODE;
             BOOL sshEnabled = [b[@"sshEnabled"] boolValue];
             BOOL sshDeploy  = [b[@"sshDeployKey"] boolValue];
             BOOL testMode   = [b[@"testMode"] boolValue];
-            BOOL isTemplate=[path isEqualToString:@"/v1/templates"] || [b[@"isTemplate"] boolValue];
             wchar_t guest[32]={0};
             for (NSUInteger i=0;i<os.length && i<31;++i) guest[i]=[os characterAtIndex:i];
             if (asb_api_guest_support(0,guest,isTemplate)==120) { send_501(fd,@"Guest platform");return 0; }
@@ -1487,20 +1547,24 @@ static int handle_request(int fd, HttpReq *r) {
                     return 0;
                 }
                 __block int result = ASB_OK;
-                __block BOOL open = YES, viewerReady = YES;
+                __block BOOL open = YES, viewerReady = YES, grid = NO;
                 on_main(^{
                     if (fullscreen) {
                         AsbVmMac *v = asb_mac_vm_find_by_id(vm_id);
-                        open = v && v->display && !v->display.userClosed;
+                        open = display_is_open(v);
                         if (!open) return;
+                        grid = [(AppDelegate *)NSApp.delegate mainWindowController].viewerGrid != nil;
+                        if (grid && fullscreen.boolValue) return;
                     }
                     if (hdr) result = asb_mac_vm_set_display_hdr_enabled(vm_id, hdr.boolValue);
                     else if (enabled) result = asb_mac_vm_set_display_monitor_enabled(vm_id, enabled.boolValue);
-                    if (result == ASB_OK && fullscreen)
+                    if (result == ASB_OK && fullscreen && !grid)
                         viewerReady = asb_mac_set_display_fullscreen(vm_id, fullscreen.boolValue);
                 });
                 if (!open)
                     send_err(fd, 409, "Conflict", @"no_display", @"open the viewer before configuring fullscreen");
+                else if (grid && fullscreen.boolValue)
+                    send_err(fd, 409, "Conflict", @"conflict", @ASB_GRID_FULLSCREEN_CONFLICT);
                 else if (result == ASB_NOT_SUPPORTED)
                     send_err(fd, 409, "Conflict", @"not_supported",
                              hdr ? @"HDR control is unavailable for this guest display" :
@@ -1514,8 +1578,14 @@ static int handle_request(int fd, HttpReq *r) {
             }
             if (isPOST) {   /* open (or focus) the display window */
                 __block int rc = BACKEND_OK;
-                on_main(^{ rc = asb_mac_open_display(vm_id); });
-                if (rc == BACKEND_OK)
+                __block BOOL open = NO;
+                on_main(^{
+                    rc = ui_open_display(vm_id);
+                    open = display_is_open(asb_mac_vm_find_by_id(vm_id));
+                });
+                if (rc == BACKEND_OK && !open)
+                    send_json(fd, 202, "Accepted", @"{\"ok\":true,\"accepted\":true,\"displayOpen\":false}");
+                else if (rc == BACKEND_OK)
                     send_json(fd, 200, "OK",
                               json_str(@{ @"ok": @YES, @"displayOpen": @YES }));
                 else if (rc == BACKEND_ERR_NO_DISPLAY)
@@ -1535,9 +1605,12 @@ static int handle_request(int fd, HttpReq *r) {
                 return 0;
             }
             if (isDELETE) {   /* close the window (no-op if already closed) */
-                on_main(^{ asb_mac_close_display(vm_id); });
-                send_json(fd, 200, "OK",
-                          json_str(@{ @"ok": @YES, @"displayOpen": @NO }));
+                __block BOOL open = NO;
+                on_main(^{
+                    if (![(AppDelegate *)NSApp.delegate mainWindowController].viewerGrid) asb_mac_close_display(vm_id);
+                    open = display_is_open(asb_mac_vm_find_by_id(vm_id));
+                });
+                send_json(fd, 200, "OK", json_str(@{ @"ok": @YES, @"displayOpen": @(open) }));
                 return 0;
             }
             if (isGET) {
@@ -1556,7 +1629,7 @@ static int handle_request(int fd, HttpReq *r) {
                     hdr = asb_mac_vm_display_hdr_state(vm_id);
                     sas = asb_mac_vm_sas_supported(vm_id);
                     fullscreen=asb_mac_display_fullscreen(vm_id);
-                    open  = (v->display != nil && !v->display.userClosed);
+                    open = display_is_open(v);
                     ready = open || (v->running && v->agent_online && (!is_win || v->idd_ready));
                 });
                 send_json(fd, 200, "OK",
@@ -1661,6 +1734,7 @@ static void *server_thread(void *param) {
         }
     }
     g_server_done = 1;
+    if (!g_stop_all && g_gui_mode) asb_events_changed();
     return NULL;
 }
 
@@ -1696,6 +1770,10 @@ static int http_start(int *out_port) {
     }
     hlog(@"FATAL: no free port in %d..65535.", preferred);
     return 0;
+}
+
+NSString *asb_api_mcp_endpoint(void) {
+    return g_api_started && !g_server_done && !g_stop_all ? @(asb_mcp_endpoint(g_mcp)) : @"";
 }
 
 int asb_api_start(int with_gui) {

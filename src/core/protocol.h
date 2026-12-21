@@ -20,6 +20,8 @@
 #define INPUT_MOUSE_POSITION_QUERY 10
 #define INPUT_MOUSE_POSITION_REPLY 11
 #define INPUT_UNICODE          12
+#define INPUT_UNICODE_ERROR    13
+#define INPUT_KEYBOARD_UNICODE_VERSION 3
 #define INPUT_PAD_QUERY        26u
 #define INPUT_PAD_REPLY        27u
 #define INPUT_PAD_STATUS       28u
@@ -61,6 +63,12 @@ typedef struct {
     uint32_t param3;
 } InputPacket;
 #pragma pack(pop)
+
+static inline uint32_t input_keyboard_version(uint32_t requested)
+{
+    return requested >= INPUT_KEYBOARD_UNICODE_VERSION ? INPUT_KEYBOARD_UNICODE_VERSION :
+           requested >= INPUT_KEYBOARD_VERSION ? INPUT_KEYBOARD_VERSION : 1;
+}
 
 static inline InputPacket input_pad_reply(const InputPacket *query)
 {
@@ -153,16 +161,49 @@ static inline int display_hdr_parse(const char *line, int *state)
 #define DISPLAY_GPU_OUTPUT_SDR 256u
 #define DISPLAY_GPU_OUTPUT_HDR 512u
 #define DISPLAY_GPU_CAP_TEXTURE 1024u
+#define DISPLAY_GPU_CAP_INITIAL_SIZE 2048u
+#define DISPLAY_GPU_CAP_SMALL_MODES 4096u
 #define DISPLAY_GPU_FENCE_SLOTS (DISPLAY_GPU_SLOTS * 2)
 #define DISPLAY_SIZE_GUEST    0u
 #define DISPLAY_SIZE_WINDOW   1u
-#define DISPLAY_MIN_WIDTH     1024u
-#define DISPLAY_MIN_HEIGHT    768u
+#define DISPLAY_MIN_DIMENSION 64u
+#define DISPLAY_MIN_WINDOWS_WIDTH 480u
+#define DISPLAY_MIN_WINDOWS_HEIGHT 360u
+#define DISPLAY_LEGACY_MIN_WIDTH 1024u
+#define DISPLAY_LEGACY_MIN_HEIGHT 768u
 #define DISPLAY_MAX_WIDTH     7680u
 #define DISPLAY_MAX_HEIGHT    4320u
 #define DISPLAY_MIN_REFRESH   24u
 #define DISPLAY_MAX_REFRESH   120u
 #define DISPLAY_MAX_WINDOWS_REFRESH 240u
+
+typedef struct {
+    uint32_t width, height;
+} DisplayWindowSize;
+
+static inline DisplayWindowSize display_window_minimum(int windows_guest, int small_modes)
+{
+    DisplayWindowSize size;
+    size.width = !small_modes ? DISPLAY_LEGACY_MIN_WIDTH : windows_guest ? DISPLAY_MIN_WINDOWS_WIDTH : DISPLAY_MIN_DIMENSION;
+    size.height = !small_modes ? DISPLAY_LEGACY_MIN_HEIGHT : windows_guest ? DISPLAY_MIN_WINDOWS_HEIGHT : DISPLAY_MIN_DIMENSION;
+    return size;
+}
+
+static inline DisplayWindowSize display_window_size(uint32_t width, uint32_t height, DisplayWindowSize minimum, int fit)
+{
+    if (width > DISPLAY_MAX_WIDTH) width = DISPLAY_MAX_WIDTH;
+    if (height > DISPLAY_MAX_HEIGHT) height = DISPLAY_MAX_HEIGHT;
+    if (fit && width && height && (width < minimum.width || height < minimum.height)) {
+        if (width * minimum.height < height * minimum.width)
+            height = (height * minimum.width + width / 2) / width;
+        else
+            width = (width * minimum.height + height / 2) / height;
+    }
+    DisplayWindowSize size;
+    size.width = width < minimum.width ? minimum.width : width > DISPLAY_MAX_WIDTH ? DISPLAY_MAX_WIDTH : width;
+    size.height = height < minimum.height ? minimum.height : height > DISPLAY_MAX_HEIGHT ? DISPLAY_MAX_HEIGHT : height;
+    return size;
+}
 
 static inline int display_frame_is_hdr(int state, int fp16, int pq, uint64_t flags)
 {
