@@ -48,6 +48,7 @@ typedef struct {
     BOOL    test_mode;               /* TRUE = disable Secure Boot (for test-signed drivers) */
     BOOL    ssh_enabled;             /* TRUE = install OpenSSH Server in guest */
     BOOL    ssh_deploy_key;          /* TRUE = deploy the AppSandbox public key (needs ssh_enabled) */
+    wchar_t unattend_path[MAX_PATH]; /* user-supplied answer file; empty = AppSandbox generates one */
 } VmConfig;
 
 /* Runtime state of a VM */

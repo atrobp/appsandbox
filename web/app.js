@@ -156,6 +156,9 @@ window.onHostMessage = function(msg) {
         case 'gridClosed':    setGrid(false, false); break;
         case 'hostInfo':      updateHostInfo(msg); break;
         case 'browseResult':  onBrowseResult(msg.path); break;
+        case 'browseUnattendResult': onBrowseUnattendResult(msg.path); break;
+        case 'setups':        onSetups(msg); break;
+        case 'setupFolderResult': document.getElementById('setup-new-path').value = msg.path || ''; break;
         case 'diskDirectoryBrowseResult': onDiskDirectoryBrowseResult(msg.path); break;
         case 'diskSpace':     onDiskSpace(msg); break;
         case 'vmEditResult':
@@ -193,7 +196,108 @@ if (hostBridge.isWebView2) {
 
 /* ---- Initial state ---- */
 
+/* ---- Setups (Windows host): named data folders ---- */
+
+let currentSetups = [];
+
+function requestSetups() {
+    if (!hostBridge.isMac) sendCmd('getSetups');
+}
+
+function describeSetup(s) {
+    if (!s.vmCount && !s.templateCount) return 'Empty \u2014 no VMs yet';
+    var text = s.vmCount + (s.vmCount === 1 ? ' VM' : ' VMs');
+    if (s.vmNames) text += ': ' + s.vmNames;
+    if (s.templateCount) text += ' \u00b7 ' + s.templateCount + (s.templateCount === 1 ? ' template' : ' templates');
+    return text;
+}
+
+function onSetups(msg) {
+    currentSetups = msg.items || [];
+    var active = currentSetups.find(function(s) { return s.active; });
+    document.getElementById('setup-name').textContent = active ? active.name : '?';
+    document.getElementById('setups-error').textContent = msg.error || '';
+
+    var list = document.getElementById('setups-list');
+    list.textContent = '';
+    currentSetups.forEach(function(s) {
+        var item = document.createElement('div');
+        item.className = 'setup-item' + (s.active ? ' active' : '');
+        var info = document.createElement('div');
+        info.className = 'setup-info';
+        var title = document.createElement('div');
+        title.className = 'setup-title';
+        title.textContent = s.name;
+        if (s.active) {
+            var badge = document.createElement('span');
+            badge.className = 'setup-badge';
+            badge.textContent = 'In use';
+            title.appendChild(badge);
+        }
+        var path = document.createElement('div');
+        path.className = 'setup-path';
+        path.textContent = s.path;
+        var contents = document.createElement('div');
+        contents.className = 'setup-contents' + (s.exists ? '' : ' setup-missing');
+        contents.textContent = s.exists ? describeSetup(s) : 'Folder not found (drive disconnected?)';
+        info.appendChild(title); info.appendChild(path); info.appendChild(contents);
+        item.appendChild(info);
+        if (!s.active) {
+            var sw = document.createElement('button');
+            sw.className = 'primary';
+            sw.textContent = 'Switch';
+            sw.onclick = function() { confirmSwitchSetup(s); };
+            var rm = document.createElement('button');
+            rm.textContent = 'Remove';
+            rm.title = 'Take it off this list (no files are deleted)';
+            rm.onclick = function() { sendCmd('removeSetup', { name: s.name }); };
+            item.appendChild(sw); item.appendChild(rm);
+        }
+        list.appendChild(item);
+    });
+}
+
+function confirmSwitchSetup(s) {
+    var running = vms.some(function(v) { return v.running || v.starting; });
+    if (running) {
+        document.getElementById('setups-error').textContent = 'Stop all VMs before switching setups.';
+        return;
+    }
+    showModal('Switch Setup',
+        'Switch to "' + s.name + '" (' + describeSetup(s) + ')? App Sandbox will restart.',
+        'Switch', { confirmClass: 'primary' }).then(function(confirmed) {
+        if (confirmed) sendCmd('switchSetup', { name: s.name });
+    });
+}
+
+function addSetup(switchNow) {
+    var name = document.getElementById('setup-new-name').value.trim();
+    var path = document.getElementById('setup-new-path').value.trim();
+    var err = document.getElementById('setups-error');
+    if (!name) { err.textContent = 'Give the setup a name.'; return; }
+    if (!path) { err.textContent = 'Choose a folder for the setup.'; return; }
+    if (switchNow && vms.some(function(v) { return v.running || v.starting; })) {
+        err.textContent = 'Stop all VMs before switching setups (or use Add).';
+        return;
+    }
+    err.textContent = '';
+    sendCmd('addSetup', { name: name, path: path, switchNow: !!switchNow });
+    document.getElementById('setup-new-name').value = '';
+    document.getElementById('setup-new-path').value = '';
+}
+
+function openSetupsModal() {
+    document.getElementById('setups-error').textContent = '';
+    document.getElementById('setups-overlay').classList.add('active');
+    requestSetups();
+}
+
+function closeSetupsModal() {
+    document.getElementById('setups-overlay').classList.remove('active');
+}
+
 function onFullState(msg) {
+    requestSetups();
     updateVmList(msg.vms || []);
     renderMachines();
     revalidateVmName();
@@ -684,6 +788,24 @@ function onBrowseResult(path) {
     }
 }
 
+function onBrowseUnattendResult(path) {
+    if (path) {
+        document.getElementById('unattend-path').value = path;
+        updateCreateButtons();
+    }
+}
+
+function clearUnattendPath() {
+    document.getElementById('unattend-path').value = '';
+    updateCreateButtons();
+}
+
+/* Custom answer file applies only to a Windows guest on a Windows host. */
+function selectedUnattendPath() {
+    if (hostBridge.isMac || document.getElementById('os-type').value !== 'windows11') return '';
+    return document.getElementById('unattend-path').value.trim();
+}
+
 function onDiskDirectoryBrowseResult(path) {
     if (!path || diskDirectoryBeforeEdit === null) return;
     document.getElementById('disk-directory').value = path;
@@ -767,10 +889,17 @@ function createValidationError(isTemplate) {
         return 'Templates require a Windows or macOS guest.';
     if (isTemplate && document.getElementById('template-select').value)
         return 'Select an OS image to build a new template.';
+    var unattend = selectedUnattendPath();
+    if (unattend && isTemplate)
+        return 'A custom answer file cannot be used to build a template.';
+    if (unattend && document.getElementById('image-path').value.trim() === '')
+        return 'A custom answer file needs a Windows ISO.';
+    /* With a custom answer file the account comes from that file, so the
+       username/password fields are optional (used only for SSH login). */
     var error = validateVmName(document.getElementById('vm-name').value.trim()) ||
         validateDiskDirectory(document.getElementById('disk-directory').value.trim()) ||
-        validateUsername(document.getElementById('admin-user').value.trim(), isTemplate) ||
-        validatePassword(document.getElementById('admin-pass').value);
+        (unattend ? null : validateUsername(document.getElementById('admin-user').value.trim(), isTemplate)) ||
+        (unattend ? null : validatePassword(document.getElementById('admin-pass').value));
     if (error) return error;
     if (document.getElementById('admin-pass').value !== document.getElementById('admin-confirm').value)
         return 'Passwords do not match.';
@@ -914,7 +1043,8 @@ function gatherConfig(isTemplate) {
         adminConfirm: document.getElementById('admin-confirm').value,
         testMode:    document.getElementById('test-mode').checked,
         sshEnabled:  document.getElementById('ssh-enabled').checked,
-        sshDeployKey: document.getElementById('ssh-deploy-key').checked
+        sshDeployKey: document.getElementById('ssh-deploy-key').checked,
+        unattendPath: selectedUnattendPath() || undefined
     };
 }
 
@@ -1066,6 +1196,7 @@ function openCreateModal() {
     /* Reset to defaults every time the modal opens */
     document.getElementById('vm-name').value = 'MyAppSandbox';
     document.getElementById('image-path').value = '';
+    document.getElementById('unattend-path').value = '';
     document.getElementById('disk-directory').value = (lastHostInfo && lastHostInfo.defaultDiskDirectory) || '';
     revalidateDiskDirectory();
     selectTemplate('', templateDefaultLabel());

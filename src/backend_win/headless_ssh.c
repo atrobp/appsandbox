@@ -2,6 +2,7 @@
 #include "../core/ssh_registry.h"
 #include <stdlib.h>
 #include <string.h>
+#include "data_dir.h"   /* App Sandbox data folder */
 
 struct SshSession {
     SRWLOCK lock;
@@ -87,9 +88,9 @@ ASB_API DWORD asb_ssh_open_ex(const AsbHeadlessTarget *target,const wchar_t *com
     UINT length=GetSystemDirectoryW(executable,ARRAYSIZE(executable));
     if (!length || length>=ARRAYSIZE(executable)) return ERROR_PATH_NOT_FOUND;
     if (wcscat_s(executable,ARRAYSIZE(executable),L"\\OpenSSH\\ssh.exe")) return ERROR_INVALID_PARAMETER;
-    if (!GetEnvironmentVariableW(L"ProgramData",base,ARRAYSIZE(base))) wcscpy_s(base,ARRAYSIZE(base),L"C:\\ProgramData");
-    swprintf_s(key,ARRAYSIZE(key),L"%s\\AppSandbox\\ssh\\id_appsandbox",base);
-    swprintf_s(known,ARRAYSIZE(known),L"UserKnownHostsFile=%s\\AppSandbox\\ssh\\known_hosts",base);
+    asb_data_dir(base,ARRAYSIZE(base));
+    swprintf_s(key,ARRAYSIZE(key),L"%s\\ssh\\id_appsandbox",base);
+    swprintf_s(known,ARRAYSIZE(known),L"UserKnownHostsFile=%s\\ssh\\known_hosts",base);
     swprintf_s(port,ARRAYSIZE(port),L"%lu",target->ssh_port);
     swprintf_s(destination,ARRAYSIZE(destination),L"%s@127.0.0.1",target->user);
     if (GetFileAttributesW(key)==INVALID_FILE_ATTRIBUTES) return ERROR_NOT_READY;

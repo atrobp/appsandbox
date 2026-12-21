@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) 
 import asb
 
 PD = os.environ.get("ProgramData", r"C:\ProgramData")
-ASB_DIR = os.path.join(PD, "AppSandbox")
+ASB_DIR = asb._support_dir()
 ISO_WIN = os.environ.get("ASB_ISO_WINDOWS", os.path.join(os.path.dirname(os.path.abspath(__file__)), "Win11_x64.iso"))
 TPL, FROMTPL = "brk-tpl", "brk-fromtpl"
 c = asb.connect()

@@ -10,6 +10,7 @@
 #include <aclapi.h>
 #include "../../tools/transport/asb_automation.h"
 #include "../../tools/transport/asb_files.h"
+#include "data_dir.h"   /* App Sandbox data folder */
 
 /* ---- HCS function pointer types ---- */
 
@@ -1300,7 +1301,9 @@ HRESULT hcs_create_vm(const VmConfig *config, VmInstance *instance)
     /* Dump JSON to file for debugging */
     {
         FILE *dbg = NULL;
-        _wfopen_s(&dbg, L"C:\\ProgramData\\AppSandbox\\last_vm.json", L"w,ccs=UTF-8");
+        wchar_t dbg_path[MAX_PATH];
+        asb_data_path(dbg_path, MAX_PATH, L"last_vm.json");
+        _wfopen_s(&dbg, dbg_path, L"w,ccs=UTF-8");
         if (dbg) { fwprintf(dbg, L"%s", json); fclose(dbg); }
     }
 
@@ -1391,7 +1394,9 @@ HRESULT hcs_create_vm_with_endpoint(const VmConfig *config, const wchar_t *endpo
     /* Dump JSON to file for debugging */
     {
         FILE *dbg = NULL;
-        _wfopen_s(&dbg, L"C:\\ProgramData\\AppSandbox\\last_vm.json", L"w,ccs=UTF-8");
+        wchar_t dbg_path[MAX_PATH];
+        asb_data_path(dbg_path, MAX_PATH, L"last_vm.json");
+        _wfopen_s(&dbg, dbg_path, L"w,ccs=UTF-8");
         if (dbg) { fwprintf(dbg, L"%s", json); fclose(dbg); }
     }
 

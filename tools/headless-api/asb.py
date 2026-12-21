@@ -13,6 +13,17 @@ def _support_dir():
     """Per-platform AppSandbox data dir (discovery file, ssh keypair, logs)."""
     if sys.platform == "darwin":
         return os.path.expanduser("~/Library/Application Support/AppSandbox")
+    # The user picks this folder in AppSandbox.exe (first launch, or
+    # --choose-data-dir); it is stored in HKLM\SOFTWARE\AppSandbox\DataDirectory.
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\AppSandbox") as key:
+            value, _ = winreg.QueryValueEx(key, "DataDirectory")
+        value = os.path.expandvars(str(value)).rstrip("\\/")
+        if value:
+            return value
+    except (ImportError, OSError):
+        pass
     base = os.environ.get("ProgramData", r"C:\ProgramData")
     return os.path.join(base, "AppSandbox")
 
